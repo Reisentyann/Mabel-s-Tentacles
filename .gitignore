@@ -118,4 +118,8 @@ docs/developer-data/
 JMComic-Crawler-Python/
 chaos-go/**/JMComic-Crawler-Python/
 
+# 临时夹具生成/验证脚本与运行产物（本地保留，不入库）
+.tmp_*
+test/.tmp-domain-verify/
+
 
