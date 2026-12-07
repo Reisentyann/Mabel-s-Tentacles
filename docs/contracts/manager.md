@@ -103,6 +103,7 @@ uuid / 逻辑路径 ──► Locate（只报位置，软删也报）
 ```
 
 - 盘上连续 3 轮找不到的文件，自动软删（“幽灵”）。
+- 读旧 attributes 目前用 `describer.AttrsFromJSON`（`updater.go:220`），JSON 损坏时会当成空 map 合并写回，见第 9 节第 5 条。
 - 临界区由编排机经 `SetMetaUpdateRunner` 注入，和编排机自己的写路径共用同一把锁。
 
 ### 4.5 下载
@@ -169,3 +170,6 @@ uuid / 逻辑路径 ──► Locate（只报位置，软删也报）
 2. **重分析流程和编排机重复。** `updater.go` 和编排机 `executor.go` 各写一遍“读盘 → checksum → Analyze → 读旧 → Merge → Upsert → 喂索引”，改一边容易漏另一边。
 3. **绕过门面的修改不会重分析。** 直接调 `Manager.Modify` 能改文件，但描述和索引不会更新，只能等 T2 巡检靠 checksum 发现。接口上没有任何提示。
 4. **`init.sql` 不是完整表结构。** `MetaRow` 用到的 `missing_rounds`、`moved_from` 在 `init.sql` 里没有，只在 `internal/repo/schema.go` 的列清单里（另外还有 `visibility`、`group_id`）。只看 `init.sql` 会以为这些列不存在。
+5. **写回前没检查 attributes 能不能解析。** `updater.go:220` 用 `AttrsFromJSON` 读旧字段，库里 JSON 损坏时得到空 map，
+   合并后写回会**覆盖掉原有的 `llm-*` 等字段**。描述机已提供 `ParseAttrs`（返回 error），这里应改用它，报错就跳过这个文件并记日志。
+   详见 [`describer.md`](describer.md) 第 9.2 节。

@@ -144,6 +144,13 @@ Analyze ──► basic（恒跑：mime、是不是文本）
 **哪些情况家族不会出现在结果里**（旧键保留不动）：插件不适用、插件崩溃、需要全文但读取失败。
 跑了但没产出字段的家族仍会出现，合并时把它的旧键清空。
 
+**basic 缺失、崩溃或零产出时，`Analyze` 直接返回空结果**，其他插件一个都不跑，本轮不改任何字段。
+
+**插件产出的 sp 键只收 `SPNamespaces` 声明范围内的**，其余丢弃并打 WARN。
+
+**图片超过 3200 万像素时只读文件头**，只产尺寸类 5 个字段，不解码像素；GIF 帧数只扫描块结构，不解码帧。
+这两条防的是“几 MB 的文件声明极大尺寸、解码时内存耗尽、整个服务进程崩溃”。
+
 ### 4.2 模型字段（llm 轨）
 
 ```
@@ -175,7 +182,7 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 | basic | 3 | 所有文件 | mime、mime-match、textish、executable、entropy、name-pattern、mtime |
 | text | 5 | 文本文件 | 62 个 extractor 字段 + partial（被 5MB 截断时为 true） |
 | code | 3 | 文本且是 23 种源码扩展名之一 | lang、imports、func-count、comment-ratio、license 等；Go 文件另有 env-vars、declared-symbols |
-| image | 3 | mime 以 `image/` 开头 | 30 个固定字段 + EXIF / PNG 文本块（`sp-cod-exif-*` / `sp-cod-png-*`） |
+| image | 3 | mime 以 `image/` 开头 | 30 个固定字段 + EXIF / PNG 文本块（`sp-cod-exif-*` / `sp-cod-png-*`）；超过 3200 万像素只给尺寸类字段 |
 
 ---
 
@@ -183,6 +190,9 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 
 - **必须 import `describer-go/all`**，否则没有任何插件，`Analyze` 返回空结果且**不报错**。
 - **`Size` 传真实文件大小**，否则 `cod-text-partial` 不准。
+- **要写回数据库时用 `ParseAttrs` 读旧 attributes**，报错就不要写回；`AttrsFromJSON` 只用于只读场景。
+- **新插件的 `FamilyVersion` 从 1 开始**，家族名不能和已有家族重复，否则启动时 panic。
+- **插件产出的 sp 键必须落在自己的 `SPNamespaces` 里**，否则会被引擎丢弃。
 - **“读旧 attributes → MergeResults → 写回”要放在同一把锁里**，描述机不提供锁。
 - **模型写字段只能走 `LLMStore`**，不要直接改 `llm-*`。
 - 5MB（`MaxFullBytes`）只限制分析，不限制文件大小。管理机缓存上限也引用这个常量，改它会一起变。
@@ -193,10 +203,10 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 
 | 调用方 | 用到 | 场景 |
 |---|---|---|
-| 编排机 `mcp-server-go/core/executor.go` | Analyze、MergeResults | 写入文件后立即分析入库 |
-| 编排机 `mcp-server-go/core/describe.go` | LLMStore | 模型写 llm 字段 |
-| 编排机 `search.go` 等 | AttrsFromJSON | 只读 |
-| 管理机 `manager-go/updater.go` | Analyze、MergeResults、IsStale、CurrentVersions | 巡检与回填 |
+| 编排机 `mcp-server-go/core/executor.go` | Analyze、MergeResults、AttrsFromJSON（写回，待改 ParseAttrs） | 写入文件后立即分析入库 |
+| 编排机 `mcp-server-go/core/describe.go` | LLMStore、AttrsFromJSON（写回，待改 ParseAttrs） | 模型写 llm 字段 |
+| 编排机 `search.go`、`maintenance.go`、`listindexfields` | AttrsFromJSON | 只读（喂索引 / 排序） |
+| 管理机 `manager-go/updater.go` | Analyze、MergeResults、IsStale、CurrentVersions、AttrsFromJSON（:220 写回，待改 ParseAttrs） | 巡检与回填 |
 | 管理机 `manager-go/buffer.go` | MaxFullBytes | 缓存上限 |
 | 夹具生成器 `test/tools/...domain-text` | Analyze、MergeResults | 测试夹具 |
 
@@ -212,15 +222,40 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 
 ---
 
-## 9. 已知疑点（待在 feature-describer 上处理）
+## 9. 已知疑点
 
-以下是写契约时从代码中发现的问题，**本文只记录，没有改代码**。
+### 9.1 已在 feature-describer 修复
 
-1. **`AttrsFromJSON` 吞掉解析错误。** attributes JSON 损坏时返回空 map；调用方接着合并写回，
-   会**静默丢掉**原有的 `llm-*` 和其他字段。建议至少返回 error 或打日志。
-2. **basic 失败会连锁。** basic 崩溃或零产出时，text / code / image 全部不会跑，旧的 basic 键也不会被清理。
-3. **版本为 0 的家族永远陈旧。** `MergeResults` 版本为 0 时不写 `-ver`，`IsStale` 每次都判陈旧。目前四个家族都 ≥ 3，没有实际影响。
-4. **SP 字段清理依赖插件自觉。** 插件产出了 `sp-cod-*` 却没在 `SPNamespaces` 里声明，旧键就清不掉。目前只有 image 产出且声明正确。
-5. **图片解码没有看到像素上限（待核实）。** 5MB 只限字节数，一张高压缩 PNG 可能声明极大的尺寸，需要细读 `image/image.go` 确认。
-6. **`code/code.go` 注释过时。** 注释写 `FamilyVersion=2`，代码返回 3。
-7. **注册表不是并发安全的。** `Register` 只能在 `init()` 里调用。
+| 原疑点 | 现在的行为 |
+|---|---|
+| 图片解码没有像素上限：一张 5MB 的高压缩 PNG 能声明几万×几万像素，解码会分配几 GB 内存，Go 的内存耗尽不能被 recover，**整个服务进程崩溃** | 先 `DecodeConfig` 只读文件头；超过 3200 万像素只给尺寸类字段（width / height / aspect / orientation / megapixels），跳过像素分析 |
+| GIF 帧数用 `gif.DecodeAll` 把每一帧都解码进内存，几千个高压缩大帧同样能撑爆内存 | 改为只扫描 GIF 块结构数帧，不解码像素；结构不完整时和以前一样不产出 animated / frames |
+| `AttrsFromJSON` 吞掉解析错误；输入是 JSON `null` 时还会返回 nil map，违背“永不返回 nil” | 新增 `ParseAttrs`（返回 error）；`AttrsFromJSON` 保留兼容，解析失败时打 WARN，`null` 也返回空 map |
+| 插件产出未在 `SPNamespaces` 声明的 `sp-cod-*` 键，合并时清不掉，永久残留 | 引擎丢弃未声明的 sp 键并打 WARN |
+| 版本为 0 的家族永远陈旧 | `Register` 拒绝 `FamilyVersion < 1`，启动时 panic |
+| 家族名为空或重复注册时静默双跑 / 被吞 | `Register` 直接 panic |
+| `code/code.go` 注释写 `FamilyVersion=2` | 注释已改为当前 3 |
+
+以上改动对正常文件的输出**没有变化**，所以没有升任何家族的 `FamilyVersion`（升版本会触发全库重分析）。
+超限图片以前会让进程崩溃、从未成功入库，不存在需要回填的旧数据。
+
+### 9.2 需要调用方配合（在 feature-manager / feature-orchestrator 上处理）
+
+- **写回路径改用 `ParseAttrs`。** 下面 3 处是“读旧 attributes → 合并 → 写回”，目前仍用 `AttrsFromJSON`：
+
+  | 位置 | 机器 |
+  |---|---|
+  | `manager-go/updater.go:220` | 管理机 |
+  | `mcp-server-go/core/executor.go:96` | 编排机 |
+  | `mcp-server-go/core/describe.go:55` | 编排机 |
+
+  JSON 损坏时它们会拿空 map 合并写回，**库里原有的 `llm-*` 等字段会被覆盖丢失**。
+  应改为：`ParseAttrs` 报错就中止这次写回并记日志。描述机这边只能打 WARN，拦不住调用方写回。
+  其余调用点（`updater.go:121/144`、`maintenance.go:44`、`search.go`、`listindexfields`）只读，继续用 `AttrsFromJSON` 即可。
+
+### 9.3 保留现状
+
+1. **basic 缺失、崩溃或零产出时整个文件本轮不更新。** `Analyze` 显式返回空结果，其他插件一个都不跑
+   （以前是靠各插件看到零值路由事实后自己跳过，新插件不看路由事实就会误跑）。
+   `MergeResults` 不动旧键，所以**不会破坏已有数据**，只是这次没更新；下次 IsStale 判陈旧时会重试。
+2. **注册表无锁。** `Register` 只能在 `init()` 里调用，已写进注释。
