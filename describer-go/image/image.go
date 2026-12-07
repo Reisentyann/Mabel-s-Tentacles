@@ -8,9 +8,10 @@ package image
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
-	"image/gif"
+	_ "image/gif" // 注册 GIF 解码器（帧数改由 countGIFFrames 扫描，不再 DecodeAll）
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
@@ -44,16 +45,14 @@ func (descriptor) Supports(_ string, _ []byte, b describer.Basic) bool {
 
 type pixel struct{ r, g, b, a uint8 }
 
-func (descriptor) Analyze(_ describer.Input, full []byte) (map[string]any, map[string]string) {
-	img, format, err := image.Decode(bytes.NewReader(full))
-	if err != nil {
-		return nil, nil
-	}
-	a := map[string]any{}
-	sp := map[string]string{}
+// maxDecodePixels 全量解码的像素上限（3200 万像素，RGBA 约 128MB）。
+// 5MB 预算只限字节数：一张高压缩的 PNG/GIF 可以声明极大的尺寸，
+// 直接 image.Decode 会一次性分配几 GB 内存，Go 的 OOM 不能被 recover，
+// 整个服务进程会崩溃。超限时只读文件头给出尺寸类字段，跳过像素分析。
+const maxDecodePixels = 32_000_000
 
-	bounds := img.Bounds()
-	w, h := bounds.Dx(), bounds.Dy()
+// sizeFacts 尺寸类字段（只需宽高，超限图片也能给出）。
+func sizeFacts(a map[string]any, w, h int) {
 	a["cod-image-width"] = w
 	a["cod-image-height"] = h
 	a["cod-image-aspect"] = aspect(w, h)
@@ -65,7 +64,31 @@ func (descriptor) Analyze(_ describer.Input, full []byte) (map[string]any, map[s
 	default:
 		a["cod-image-orientation"] = "portrait"
 	}
-	a["cod-image-megapixels"] = describer.Round1(float64(w*h) / 1e6)
+	a["cod-image-megapixels"] = describer.Round1(float64(w) * float64(h) / 1e6)
+}
+
+func (descriptor) Analyze(_ describer.Input, full []byte) (map[string]any, map[string]string) {
+	// 先只读文件头拿尺寸，超限就不解码像素
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(full))
+	if err != nil {
+		return nil, nil
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > maxDecodePixels {
+		a := map[string]any{}
+		sizeFacts(a, cfg.Width, cfg.Height)
+		return a, nil
+	}
+
+	img, format, err := image.Decode(bytes.NewReader(full))
+	if err != nil {
+		return nil, nil
+	}
+	a := map[string]any{}
+	sp := map[string]string{}
+
+	bounds := img.Bounds()
+	w, h := bounds.Dx(), bounds.Dy()
+	sizeFacts(a, w, h)
 
 	// 降采样到 ≤128×128（步长采样，确定性）
 	px, gw, gh := sampleGrid(img, 128)
@@ -149,11 +172,11 @@ func (descriptor) Analyze(_ describer.Input, full []byte) (map[string]any, map[s
 		}
 	}
 
-	// GIF 帧数
+	// GIF 帧数（只扫块结构，不解码像素）
 	if format == "gif" {
-		if frames, err := decodeGIFAll(full); err == nil && len(frames) > 1 {
+		if frames, err := countGIFFrames(full); err == nil && frames > 1 {
 			a["cod-image-animated"] = true
-			a["cod-image-frames"] = len(frames)
+			a["cod-image-frames"] = frames
 		}
 	}
 
@@ -254,13 +277,65 @@ func gcd(x, y int) int {
 	return x
 }
 
-// decodeGIFAll 解码 GIF 全部帧（帧数统计用）。
-func decodeGIFAll(full []byte) ([]*image.Paletted, error) {
-	g, err := gif.DecodeAll(bytes.NewReader(full))
-	if err != nil {
-		return nil, err
+var errBadGIF = errors.New("image: malformed gif")
+
+// countGIFFrames 数 GIF 帧数：只按 GIF89a 块结构跳读，不解码任何像素。
+// 原先用 gif.DecodeAll 会把每一帧都解码进内存：5MB 的 GIF 可以塞几千个
+// 高压缩大帧，解出来是几 GB。结构不完整（含被 5MB 截断、缺结束符）返回
+// error，与 gif.DecodeAll 失败时的口径一致：不产出 animated / frames。
+func countGIFFrames(b []byte) (int, error) {
+	if len(b) < 13 || (string(b[:6]) != "GIF87a" && string(b[:6]) != "GIF89a") {
+		return 0, errBadGIF
 	}
-	return g.Image, nil
+	p := 13 // 文件头 6 + 逻辑屏幕描述符 7
+	if b[10]&0x80 != 0 {
+		p += 3 << (int(b[10]&0x07) + 1) // 全局色表
+	}
+	frames := 0
+	for {
+		if p >= len(b) {
+			return 0, errBadGIF
+		}
+		var ok bool
+		switch b[p] {
+		case 0x3B: // 结束符
+			return frames, nil
+		case 0x21: // 扩展块：引导符 + 标签 + 数据子块
+			if p, ok = skipGIFSubBlocks(b, p+2); !ok {
+				return 0, errBadGIF
+			}
+		case 0x2C: // 图像描述符 10 字节 [+ 局部色表] + LZW 最小码长 1 字节 + 数据子块
+			if p+10 > len(b) {
+				return 0, errBadGIF
+			}
+			flags := b[p+9]
+			p += 10
+			if flags&0x80 != 0 {
+				p += 3 << (int(flags&0x07) + 1)
+			}
+			if p, ok = skipGIFSubBlocks(b, p+1); !ok {
+				return 0, errBadGIF
+			}
+			frames++
+		default:
+			return 0, errBadGIF
+		}
+	}
+}
+
+// skipGIFSubBlocks 跳过一串数据子块（长度字节 + 数据，长度 0 结束），返回结束后的位置。
+func skipGIFSubBlocks(b []byte, p int) (int, bool) {
+	for {
+		if p >= len(b) {
+			return 0, false
+		}
+		n := int(b[p])
+		p++
+		if n == 0 {
+			return p, true
+		}
+		p += n
+	}
 }
 
 func aspect(w, h int) string {
