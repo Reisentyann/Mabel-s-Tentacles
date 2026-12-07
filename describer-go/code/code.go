@@ -28,10 +28,11 @@ var codeLangs = map[string]string{
 
 func (descriptor) Family() string { return "code" }
 
-// FamilyVersion=2：v1 首发（lang/imports/todo-count）；
+// FamilyVersion 演进（当前 3）：
+// v1 首发（lang/imports/todo-count）；
 // v2 增补 P2 字段 7 个（字段字典 4.4 节）：generated/package/func-count/
-// comment-ratio/test-file/license/exported-names。
-// v3：Go AST 提取环境变量名与包含未导出名称的顶层声明。
+// comment-ratio/test-file/license/exported-names；
+// v3 Go AST 提取环境变量名与包含未导出名称的顶层声明。
 func (descriptor) FamilyVersion() int     { return 3 }
 func (descriptor) SPNamespaces() []string { return nil }
 func (descriptor) Supports(path string, _ []byte, b describer.Basic) bool {
