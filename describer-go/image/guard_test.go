@@ -58,8 +58,8 @@ func TestOversizeImageSizeFactsOnly(t *testing.T) {
 	}{
 		{"square 40000x40000", 40000, 40000, "1:1", "square", 1600},
 		{"landscape 9000x4000", 9000, 4000, "9:4", "landscape", 36},
-		{"portrait 3000x12345", 3000, 12345, "200:823", "portrait", 37},
-		{"just over limit", 32_000_001, 1, "32000001:1", "landscape", 32},
+		{"portrait 3000x12345", 3000, 12345, "200:823", "portrait", 37.035},
+		{"just over limit", 32_000_001, 1, "32000001:1", "landscape", 32.000001},
 	}
 	d := descriptor{}
 	for _, c := range cases {
@@ -142,8 +142,28 @@ func TestSmallImageStillFullyAnalyzed(t *testing.T) {
 			t.Fatalf("small image missing %s: %v", k, attrs)
 		}
 	}
-	if attrs["cod-image-width"] != 16 || attrs["cod-image-megapixels"].(float64) != 0 {
+	if attrs["cod-image-width"] != 16 || attrs["cod-image-megapixels"].(float64) != 0.000256 {
 		t.Fatalf("size facts wrong: %v", attrs)
+	}
+}
+
+// 小图的 megapixels 不能被取整成 0（旧口径 Round1 下 ≤223×223 全是 0）。
+func TestMegapixelsSmallImagesExact(t *testing.T) {
+	cases := []struct {
+		w, h int
+		want float64
+	}{
+		{32, 32, 0.001024},
+		{64, 64, 0.004096},
+		{1920, 1080, 2.0736},
+		{1, 1, 0.000001},
+	}
+	for _, c := range cases {
+		a := map[string]any{}
+		sizeFacts(a, c.w, c.h)
+		if got := a["cod-image-megapixels"].(float64); got != c.want || got == 0 {
+			t.Fatalf("%dx%d megapixels = %v, want %v", c.w, c.h, got, c.want)
+		}
 	}
 }
 

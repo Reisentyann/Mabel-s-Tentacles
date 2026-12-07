@@ -35,7 +35,9 @@ func (descriptor) Family() string { return "image" }
 // v3 增补 P2 画像字段 13 个（字段字典 4.2 节）：color-count/flat-ratio/dark/
 // light/saturation/warm-ratio/cool-ratio/edge-density/sharpness/symmetry/
 // alpha-ratio/skin-tone-ratio/entropy。
-func (descriptor) FamilyVersion() int { return 3 }
+// v4 megapixels 不再四舍五入到 1 位小数，改为精确值 宽×高/1e6
+// （旧口径下 ≤223×223 的图标都是 0，无法按"图标<0.3"区分大小）。
+func (descriptor) FamilyVersion() int { return 4 }
 func (descriptor) SPNamespaces() []string {
 	return []string{"sp-cod-exif-", "sp-cod-png-"}
 }
@@ -64,7 +66,8 @@ func sizeFacts(a map[string]any, w, h int) {
 	default:
 		a["cod-image-orientation"] = "portrait"
 	}
-	a["cod-image-megapixels"] = describer.Round1(float64(w) * float64(h) / 1e6)
+	// 精确值：像素数是整数，/1e6 最多 6 位小数，不再取整（取 1 位时小图标全是 0）。
+	a["cod-image-megapixels"] = float64(int64(w)*int64(h)) / 1e6
 }
 
 func (descriptor) Analyze(_ describer.Input, full []byte) (map[string]any, map[string]string) {

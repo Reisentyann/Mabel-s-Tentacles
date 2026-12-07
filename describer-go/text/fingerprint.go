@@ -73,10 +73,9 @@ func countFP(c *textCtx) *fpCounts {
 	decoded, runes := c.decoded, c.runes
 	rn := float64(len(runes))
 
-	// —— rune 遍历：数字 / 标点 / 字符多样性 / 句数 / 对话 / emoji / 括号配平 ——
+	// —— rune 遍历：数字 / 标点 / 字符多样性 / 对话 / emoji / 括号配平 ——
 	distinct := map[rune]struct{}{}
 	digitN, punctN, dialogChars, emojiN := 0, 0, 0, 0
-	sents, prevEnd := 0, false
 	inDialog := false
 	var parenO, parenC, braceO, braceC, brackO, brackC int
 	for _, r := range runes {
@@ -89,14 +88,6 @@ func countFP(c *textCtx) *fpCounts {
 		}
 		if isEmoji(r) {
 			emojiN++
-		}
-		if isSentenceEnd(r) {
-			if !prevEnd {
-				sents++
-			}
-			prevEnd = true
-		} else {
-			prevEnd = false
 		}
 		switch r {
 		case '“', '「', '『', '‘':
@@ -122,6 +113,7 @@ func countFP(c *textCtx) *fpCounts {
 		}
 	}
 	fp.emojiN = emojiN
+	sents := countSentences(c.lines)
 	fp.sentences = sents
 	if total := parenO + parenC + braceO + braceC + brackO + brackC; total > 0 {
 		paired := min(parenO, parenC) + min(braceO, braceC) + min(brackO, brackC)
@@ -261,6 +253,56 @@ func countFP(c *textCtx) *fpCounts {
 	}
 
 	return fp
+}
+
+// countSentences 句数（字段字典 4.3.3 口径）：
+//   - 句末字符（。！？.!?）的连续段算 1 句；
+//   - 块边界处尚有未以句末字符收尾的文字（含字母或数字）时，补算 1 句。
+//     块边界 = 标题行 / 列表项 / 表格行的行尾，以及段落结尾（下一行是空行、
+//     上述结构行或文件末尾）。
+//
+// 这样 markdown 的标题、列表项、表格行各算一句，不会和下一句粘成一整句；
+// 硬折行的散文段落仍按句末字符计，不会因换行被拆碎。
+// 表格分隔行（|---|）不含字母或数字，不计句。
+func countSentences(lines []string) int {
+	sents := 0
+	open := false // 当前句已有文字、尚未遇到句末字符
+	for i, raw := range lines {
+		l := strings.TrimRight(raw, "\r")
+		prevEnd := false
+		for _, r := range l {
+			if isSentenceEnd(r) {
+				if !prevEnd {
+					sents++
+				}
+				prevEnd, open = true, false
+				continue
+			}
+			prevEnd = false
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				open = true
+			}
+		}
+		if !open {
+			continue
+		}
+		if isBlockLine(l) || i == len(lines)-1 || isParaBreak(lines[i+1]) {
+			sents++
+			open = false
+		}
+	}
+	return sents
+}
+
+// isBlockLine 自成一块的结构行：标题 / 列表项 / 表格行。
+func isBlockLine(l string) bool {
+	return isHeading(l) || reListItem.MatchString(l) || reTableRow.MatchString(l)
+}
+
+// isParaBreak 下一行是否结束当前段：空行或结构行。
+func isParaBreak(next string) bool {
+	next = strings.TrimRight(next, "\r")
+	return strings.TrimSpace(next) == "" || isBlockLine(next)
 }
 
 // isSentenceEnd 句末字符（。！？.!?，连续句末算 1 句）。

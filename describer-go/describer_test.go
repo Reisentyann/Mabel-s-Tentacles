@@ -96,11 +96,11 @@ func TestAnalyzeEnginePNG(t *testing.T) {
 	if merged["cod-image-at"] != mtime.Unix() {
 		t.Fatal("cod-image-at should be set")
 	}
-	if merged["cod-image-ver"] != 3 {
-		t.Fatal("cod-image-ver should be set (image v3)")
+	if merged["cod-image-ver"] != 4 {
+		t.Fatal("cod-image-ver should be set (image v4)")
 	}
-	if merged["cod-basic-ver"] != 3 {
-		t.Fatal("cod-basic-ver should be set (basic v3)")
+	if merged["cod-basic-ver"] != 4 {
+		t.Fatal("cod-basic-ver should be set (basic v4)")
 	}
 	b, _ := json.Marshal(merged)
 	if string(b) == "" {

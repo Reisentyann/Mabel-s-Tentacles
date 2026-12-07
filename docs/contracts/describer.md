@@ -89,7 +89,7 @@ replace github.com/Reisentyann/Mabel-s-Tentacles/describer-go => ../describer-go
 {
   "cod-basic-mime": "text/plain; charset=utf-8",
   "cod-basic-textish": true,
-  "cod-basic-ver": 3,
+  "cod-basic-ver": 4,
   "cod-code-comment-ratio": 0.23,
   "cod-code-declared-symbols": ["safeAnalyze", "Input", "Analyze", "..."],
   ...
@@ -179,10 +179,10 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 
 | 家族 | 版本 | 什么文件会跑 | 主要字段 |
 |---|---|---|---|
-| basic | 3 | 所有文件 | mime、mime-match、textish、executable、entropy、name-pattern、mtime |
-| text | 5 | 文本文件 | 62 个 extractor 字段 + partial（被 5MB 截断时为 true） |
+| basic | 4 | 所有文件 | mime、mime-match、textish、executable、entropy、name-pattern、mtime |
+| text | 6 | 文本文件 | 62 个 extractor 字段 + partial（被 5MB 截断时为 true） |
 | code | 3 | 文本且是 23 种源码扩展名之一 | lang、imports、func-count、comment-ratio、license 等；Go 文件另有 env-vars、declared-symbols |
-| image | 3 | mime 以 `image/` 开头 | 30 个固定字段 + EXIF / PNG 文本块（`sp-cod-exif-*` / `sp-cod-png-*`）；超过 3200 万像素只给尺寸类字段 |
+| image | 4 | mime 以 `image/` 开头 | 30 个固定字段 + EXIF / PNG 文本块（`sp-cod-exif-*` / `sp-cod-png-*`）；超过 3200 万像素只给尺寸类字段 |
 
 ---
 
