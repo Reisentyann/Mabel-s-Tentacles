@@ -251,6 +251,9 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 
   JSON 损坏时它们会拿空 map 合并写回，**库里原有的 `llm-*` 等字段会被覆盖丢失**。
   应改为：`ParseAttrs` 报错就中止这次写回并记日志。描述机这边只能打 WARN，拦不住调用方写回。
+
+  **当前优先级：低（2026-12-07）。** llm 轨代码（`LLMStore`、`describe_file`）已有，但还没接入实际的 AI 交互流程，
+  库里暂无 `llm-*` 数据，这个风险目前不会造成损失。接入 AI 写字段之前必须先改完这 3 处。
   其余调用点（`updater.go:121/144`、`maintenance.go:44`、`search.go`、`listindexfields`）只读，继续用 `AttrsFromJSON` 即可。
 
 ### 9.3 保留现状

@@ -172,4 +172,4 @@ uuid / 逻辑路径 ──► Locate（只报位置，软删也报）
 4. **`init.sql` 不是完整表结构。** `MetaRow` 用到的 `missing_rounds`、`moved_from` 在 `init.sql` 里没有，只在 `internal/repo/schema.go` 的列清单里（另外还有 `visibility`、`group_id`）。只看 `init.sql` 会以为这些列不存在。
 5. **写回前没检查 attributes 能不能解析。** `updater.go:220` 用 `AttrsFromJSON` 读旧字段，库里 JSON 损坏时得到空 map，
    合并后写回会**覆盖掉原有的 `llm-*` 等字段**。描述机已提供 `ParseAttrs`（返回 error），这里应改用它，报错就跳过这个文件并记日志。
-   详见 [`describer.md`](describer.md) 第 9.2 节。
+   详见 [`describer.md`](describer.md) 第 9.2 节。当前优先级低：llm 轨还没接入 AI 交互，库里暂无 `llm-*` 数据；接入前必须改完。

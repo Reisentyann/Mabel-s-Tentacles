@@ -183,5 +183,5 @@ search_files / GET /api/files/search
 4. **表结构分两处。** `database/init.sql` 建表，但 `file_metadata` 的 `visibility`、`group_id`、`moved_from`、`missing_rounds` 四列只出现在 `internal/repo/schema.go` 里。只看 `init.sql` 看不全实际表结构。
 5. **写回前没检查 attributes 能不能解析。** `core/executor.go:96` 和 `core/describe.go:55` 用 `AttrsFromJSON` 读旧字段，
    库里 JSON 损坏时得到空 map，合并后写回会**覆盖掉原有的 `llm-*` 等字段**。应改用描述机新增的 `ParseAttrs`，报错就中止这次写回。
-   详见 [`describer.md`](describer.md) 第 9.2 节。
+   详见 [`describer.md`](describer.md) 第 9.2 节。当前优先级低：llm 轨还没接入 AI 交互，库里暂无 `llm-*` 数据；接入前必须改完。
 6. **仓库里提交了编译产物。** `mcp-server-go/mcp-server-linux` 是已编译的二进制，被 git 跟踪。它会和源码不同步，也会让仓库变大，建议移出版本控制、加进 `.gitignore`。
