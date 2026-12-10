@@ -23,7 +23,7 @@ const (
 	OpGt       Op = "gt"       // 数值大于
 	OpLt       Op = "lt"       // 数值小于
 	OpRange    Op = "range"    // 数值闭区间，Value 为 [2]any{lo, hi}
-	OpNe       Op = "ne"       // 不等于——只圈「有该键且值不同」的行；缺键行用 exists=false
+	OpNe       Op = "ne"       // 不等于——有该键且 eq 不命中（multi=不含该元素）；缺键行用 exists=false
 	OpExists   Op = "exists"   // 键存在性（Value 为 bool）：分母为 0 不产键的字段（如 EXIF）由此查「没有 X」
 	OpContains Op = "contains" // 子串（Value 为 string）：字符串字段包含；数组字段任一元素包含即中
 )
