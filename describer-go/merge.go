@@ -5,17 +5,39 @@ package describer
 
 import (
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
 
-// AttrsFromJSON 反序列化 attributes（nil / 空 → 空 map，绝不返回 nil）。
-func AttrsFromJSON(raw json.RawMessage) map[string]any {
+// ParseAttrs 反序列化 attributes，解析失败返回 error。
+// 空输入与 JSON null → 空 map；返回的 map 永不为 nil。
+//
+// 读-改-写路径应优先用它：解析失败时**不要**合并写回，
+// 否则空 map 会覆盖库里原有的 llm-* 等全部字段。
+func ParseAttrs(raw json.RawMessage) (map[string]any, error) {
 	m := map[string]any{}
 	if len(raw) == 0 {
-		return m
+		return m, nil
 	}
-	_ = json.Unmarshal(raw, &m)
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return map[string]any{}, fmt.Errorf("describer: parse attributes: %w", err)
+	}
+	if m == nil { // 输入是 JSON null 时 Unmarshal 会把 m 置为 nil
+		m = map[string]any{}
+	}
+	return m, nil
+}
+
+// AttrsFromJSON 反序列化 attributes（兼容入口，只读场景用）。
+// 解析失败时打 WARN 并返回空 map；永不返回 nil。
+// 要写回数据库的调用方请改用 ParseAttrs。
+func AttrsFromJSON(raw json.RawMessage) map[string]any {
+	m, err := ParseAttrs(raw)
+	if err != nil {
+		slog.Warn("describer: corrupt attributes JSON treated as empty", "error", err, "bytes", len(raw))
+	}
 	return m
 }
 

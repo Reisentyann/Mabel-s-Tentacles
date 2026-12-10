@@ -84,6 +84,7 @@ executor：盘上重读 → describer.Analyze → 读旧 attributes → MergeRes
 ```
 
 - **事件不带文件内容**，worker 处理时重新读盘，所以同一文件连续写只对最后一次负责。
+- 读旧 attributes 目前用 `describer.AttrsFromJSON`（`executor.go:96`），JSON 损坏时会当成空 map 合并写回，见第 9 节第 5 条。
 - **队列满就丢弃事件并告警**，文件已经在盘上，描述靠管理机 T2 巡检补上。
 - 所以 agent 写完立刻搜，**可能还搜不到**（最终一致）。
 
@@ -180,3 +181,7 @@ search_files / GET /api/files/search
 2. **重分析流程有两份**（和管理机契约第 9 节第 2 条是同一个问题）：`executor.go` 和 `manager-go/updater.go`。
 3. **单写者靠约定。** “写 `file_metadata` 必须在 `updateMu` 里并喂索引”只写在注释里，没有任何机制强制；新写一条路径很容易漏。
 4. **表结构分两处。** `database/init.sql` 建表，但 `file_metadata` 的 `visibility`、`group_id`、`moved_from`、`missing_rounds` 四列只出现在 `internal/repo/schema.go` 里。只看 `init.sql` 看不全实际表结构。
+5. **写回前没检查 attributes 能不能解析。** `core/executor.go:96` 和 `core/describe.go:55` 用 `AttrsFromJSON` 读旧字段，
+   库里 JSON 损坏时得到空 map，合并后写回会**覆盖掉原有的 `llm-*` 等字段**。应改用描述机新增的 `ParseAttrs`，报错就中止这次写回。
+   详见 [`describer.md`](describer.md) 第 9.2 节。当前优先级低：llm 轨还没接入 AI 交互，库里暂无 `llm-*` 数据；接入前必须改完。
+6. **仓库里提交了编译产物。** `mcp-server-go/mcp-server-linux` 是已编译的二进制，被 git 跟踪。它会和源码不同步，也会让仓库变大，建议移出版本控制、加进 `.gitignore`。

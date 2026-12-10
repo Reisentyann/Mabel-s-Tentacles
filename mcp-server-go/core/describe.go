@@ -52,7 +52,13 @@ func (o *Orchestrator) Describe(ctx context.Context, req DescribeRequest, sessio
 	var oldAttrs map[string]any
 	var oldDesc string
 	if m, gerr := o.opts.Store.GetMetadata(ctx, req.Path); gerr == nil && m != nil {
-		oldAttrs = describer.AttrsFromJSON(m.Attributes)
+		// 写回路径：旧 attrs 损坏时中止，否则空 map 合并会覆盖库里的 llm-* 等字段
+		parsed, perr := describer.ParseAttrs(m.Attributes)
+		if perr != nil {
+			slog.Error("describe: corrupt attributes, write-back aborted", "path", req.Path, "session", sessionID, "error", perr)
+			return nil, fmt.Errorf("parse attributes of '%s': %w", req.Path, perr)
+		}
+		oldAttrs = parsed
 		if m.Description != nil {
 			oldDesc = *m.Description
 		}

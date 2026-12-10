@@ -9,6 +9,7 @@ package describer
 
 import (
 	"log/slog"
+	"strings"
 	"time"
 )
 
@@ -91,8 +92,33 @@ type Descriptor interface {
 var registry []Descriptor
 
 // Register 由各插件 init() 调用完成自注册（见 all/all.go 集中 blank import）。
+// 只允许在 init() 中调用（注册表无锁）。以下情况直接 panic，让装配错误在启动时暴露：
+//   - 家族名为空或重复（重复注册会让同一家族静默双跑或被吞）；
+//   - FamilyVersion < 1（版本为 0 时 MergeResults 不写 -ver，IsStale 会永远判陈旧）。
 func Register(d Descriptor) {
+	f := d.Family()
+	if f == "" {
+		panic("describer: empty family name")
+	}
+	if d.FamilyVersion() < 1 {
+		panic("describer: family " + f + " must have FamilyVersion >= 1")
+	}
+	for _, r := range registry {
+		if r.Family() == f {
+			panic("describer: duplicate family " + f)
+		}
+	}
 	registry = append(registry, d)
+}
+
+// inNamespaces 判断完整键是否落在某个声明的前缀内。
+func inNamespaces(key string, namespaces []string) bool {
+	for _, ns := range namespaces {
+		if strings.HasPrefix(key, ns) {
+			return true
+		}
+	}
+	return false
 }
 
 // CurrentVersions 返回全部已注册家族的当前算法版本表（family →
@@ -126,15 +152,16 @@ func Analyze(in Input, load Loader) []Result {
 
 	var results []Result
 
-	// 1) basic 恒跑（路由事实的来源）。basic 家族唯一：只认首个注册，
-	// 防重复注册静默双跑
+	// 1) basic 恒跑（路由事实的来源）。家族名唯一由 Register 保证。
 	var b Basic
+	basicOK := false
 	for _, d := range registry {
 		if d.Family() != "basic" {
 			continue
 		}
 		attrs, _, panicked := safeAnalyze(d, in, nil)
 		if !panicked && len(attrs) > 0 {
+			basicOK = true
 			results = append(results, Result{Family: "basic", Ver: d.FamilyVersion(), Attrs: attrs})
 			if v, ok := attrs["cod-basic-mime"].(string); ok {
 				b.Mime = v
@@ -144,6 +171,12 @@ func Analyze(in Input, load Loader) []Result {
 			}
 		}
 		break
+	}
+	// basic 缺失、崩溃或零产出：没有可信的路由事实，本轮整体不产出。
+	// 返回空结果时 MergeResults 不动任何旧键，下次 IsStale 判陈旧时重试；
+	// 不让其余插件拿零值路由事实去跑（以后不看路由事实的插件也不例外）。
+	if !basicOK {
+		return nil
 	}
 
 	// 2) 其余插件：Supports 路由 + 共享一次全量加载（5MB 截断在加载点统一执行）
@@ -179,12 +212,19 @@ func Analyze(in Input, load Loader) []Result {
 		if panicked {
 			continue
 		}
-		// SP 自由字段：引擎统一加 sp-cod- 前缀，插件只给原始键
+		// SP 自由字段：引擎统一加 sp-cod- 前缀，插件只给原始键。
+		// 只收落在 SPNamespaces 声明内的键：未声明的键合并时清不掉，会永久残留。
+		namespaces := d.SPNamespaces()
 		for k, v := range sp {
+			key := "sp-cod-" + k
+			if !inNamespaces(key, namespaces) {
+				slog.Warn("describer dropped undeclared sp key", "family", d.Family(), "key", key, "path", in.Path)
+				continue
+			}
 			if attrs == nil {
 				attrs = map[string]any{}
 			}
-			attrs["sp-cod-"+k] = v
+			attrs[key] = v
 		}
 		// 已跑即入列（含零产出）：MergeResults 对空 Attrs 仍整族清旧键，
 		// 防"本轮无事实"时旧键残留（如图片损坏后解码失败）
