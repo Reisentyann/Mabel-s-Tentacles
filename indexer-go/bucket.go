@@ -11,6 +11,7 @@ package indexer
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 )
@@ -90,7 +91,7 @@ type multiBucket struct {
 }
 
 func (b *multiBucket) add(uuid string, v any) {
-	for _, el := range sliceOf(v) {
+	for _, el := range elemsOf(v) {
 		if k, ok := keyOf(el); ok {
 			b.mount(k, uuid)
 		}
@@ -98,7 +99,7 @@ func (b *multiBucket) add(uuid string, v any) {
 }
 
 func (b *multiBucket) remove(uuid string, v any) {
-	for _, el := range sliceOf(v) {
+	for _, el := range elemsOf(v) {
 		if k, ok := keyOf(el); ok {
 			b.unmount(k, uuid)
 		}
@@ -184,7 +185,9 @@ func queryKeyed(m map[string]map[string]struct{}, cond Condition) (map[string]st
 // numBucket 数值桶：(值, uuid) 有序切片，二分范围扫描。
 // 适用：cod-text-digit-ratio、cod-image-megapixels、cod-text-time-span、
 // cod-image-brightness 等一切 number 字段（OpEq/OpGt/OpLt/OpRange/OpIn）。
-// 维护成本：插入 O(n) 挪位（个人库量级足够，将来量大再换 B-tree）。
+// 条目按 (val, uuid) 全序排列，add/remove 二分直达，不扫同值段
+// （同值条目可能占全库，如 cod-basic-ver）。增量插入仍 O(n) 挪位；
+// Rebuild 走 appendUnsorted + sortEntries，一次排序 O(n log n)。
 type numBucket struct {
 	sorted []numEntry
 }
@@ -195,16 +198,26 @@ type numEntry struct {
 	uuid string
 }
 
+// find 首个 (val, uuid) >= (f, uuid) 的下标。
+func (b *numBucket) find(f float64, uuid string) int {
+	return sort.Search(len(b.sorted), func(i int) bool {
+		e := b.sorted[i]
+		return e.val > f || (e.val == f && e.uuid >= uuid)
+	})
+}
+
+func (b *numBucket) has(i int, f float64, uuid string) bool {
+	return i < len(b.sorted) && b.sorted[i].val == f && b.sorted[i].uuid == uuid
+}
+
 func (b *numBucket) add(uuid string, v any) {
 	f, ok := toFloat(v)
 	if !ok {
 		return
 	}
-	i := b.lowerBound(f)
-	for j := i; j < len(b.sorted) && b.sorted[j].val == f; j++ {
-		if b.sorted[j].uuid == uuid {
-			return // 幂等：同值同 uuid 已在桶
-		}
+	i := b.find(f, uuid)
+	if b.has(i, f, uuid) {
+		return // 幂等：同值同 uuid 已在桶
 	}
 	b.sorted = append(b.sorted, numEntry{})
 	copy(b.sorted[i+1:], b.sorted[i:])
@@ -216,12 +229,24 @@ func (b *numBucket) remove(uuid string, v any) {
 	if !ok {
 		return
 	}
-	for j := b.lowerBound(f); j < len(b.sorted) && b.sorted[j].val == f; j++ {
-		if b.sorted[j].uuid == uuid {
-			b.sorted = append(b.sorted[:j], b.sorted[j+1:]...)
-			return
-		}
+	if i := b.find(f, uuid); b.has(i, f, uuid) {
+		b.sorted = append(b.sorted[:i], b.sorted[i+1:]...)
 	}
+}
+
+// appendUnsorted 批量装载（仅 Rebuild）：只追加不排序，装完必须调 sortEntries。
+// Rebuild 的输入每个 (uuid, 字段) 恰好一个值，无需去重。
+func (b *numBucket) appendUnsorted(uuid string, v any) {
+	if f, ok := toFloat(v); ok {
+		b.sorted = append(b.sorted, numEntry{val: f, uuid: uuid})
+	}
+}
+
+func (b *numBucket) sortEntries() {
+	sort.Slice(b.sorted, func(i, j int) bool {
+		x, y := b.sorted[i], b.sorted[j]
+		return x.val < y.val || (x.val == y.val && x.uuid < y.uuid)
+	})
 }
 
 func (b *numBucket) query(cond Condition) (map[string]struct{}, error) {
@@ -318,6 +343,8 @@ func keyOf(v any) (string, bool) {
 		return "false", true
 	case float64:
 		return strconv.FormatFloat(x, 'g', -1, 64), true
+	case float32:
+		return strconv.FormatFloat(float64(x), 'g', -1, 64), true
 	case int:
 		return strconv.FormatFloat(float64(x), 'g', -1, 64), true
 	case int64:
@@ -328,21 +355,27 @@ func keyOf(v any) (string, bool) {
 
 // toFloat 数值归一：JSON 反序列化数值为 float64，describer 原生产出 int/int64；
 // 查询侧同 IsStale.toInt 的宽松风格，接受数字字符串。
+// NaN 一律拒绝：它与任何数比较都为假，进桶会破坏二分的有序前提且永远删不掉。
 func toFloat(v any) (float64, bool) {
+	var f float64
 	switch x := v.(type) {
 	case float64:
-		return x, true
+		f = x
 	case float32:
-		return float64(x), true
+		f = float64(x)
 	case int:
-		return float64(x), true
+		f = float64(x)
 	case int64:
-		return float64(x), true
+		f = float64(x)
 	case string:
-		f, err := strconv.ParseFloat(x, 64)
-		return f, err == nil
+		var err error
+		if f, err = strconv.ParseFloat(x, 64); err != nil {
+			return 0, false
+		}
+	default:
+		return 0, false
 	}
-	return 0, false
+	return f, !math.IsNaN(f)
 }
 
 // sliceOf 数组展开：[]any / []string → 元素切片；非数组返回 nil
@@ -359,6 +392,15 @@ func sliceOf(v any) []any {
 		return out
 	}
 	return nil
+}
+
+// elemsOf multi 桶的元素展开：数组按元素；标量当单元素数组
+// （字段首值是数组建了 multi 桶后，别的文件给标量时不静默丢失）。
+func elemsOf(v any) []any {
+	if s := sliceOf(v); s != nil {
+		return s
+	}
+	return []any{v}
 }
 
 // rangeOf range 条件值：[2]any{lo,hi} 或 []any{lo,hi} 两种形态。

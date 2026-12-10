@@ -162,11 +162,18 @@ uuid / 逻辑路径 ──► Locate（只报位置，软删也报）
 
 ---
 
-## 9. 已知疑点（待在 feature-manager 上处理）
+## 9. 已知疑点
 
-以下是写契约时从代码中发现的问题，**本文只记录，没有改代码**。
+### 9.1 已在 feature-manager 修复（2026-12-10）
 
-1. **`IndexSink` 名存实亡。** `manager.go` 注释写着 “retained for source compatibility; indexing is coordinated by core”，但 `updater.go` 仍直接调 `sink.Update`，装配时传的是编排机转发器（`ManagerIndexSinkBound`）。到底谁负责喂索引，代码和注释说法不一致。
+| 原疑点 | 现在的行为 |
+|---|---|
+| `IndexSink` 注释写“为兼容保留”，实际是 T2/T3 喂索引的唯一在用通道，照注释删掉会让回填后索引不更新 | 注释改为说明真实职责：经编排机 `ManagerIndexSinkBound()` 在 `updateMu` 内按 uuid 重读 DB 快照再喂索引 |
+| T2/T3 的分析在锁外，期间若 T1 / 修改已写入新内容，T2 进锁后会用旧结果和旧 checksum 覆盖新值（下一轮才自愈） | 锁内复核 checksum：库里的值既不是分析开始时读到的、也不是本次算出的，就返回 `ErrSuperseded` 放弃写回。Backfill 记 INFO 跳过；T3 `AnalyzeFile` 把错误返回调用方 |
+
+### 9.2 仍未处理
+
+1. （原“`IndexSink` 名存实亡”已修复，见 9.1。）
 2. **重分析流程和编排机重复。** `updater.go` 和编排机 `executor.go` 各写一遍“读盘 → checksum → Analyze → 读旧 → Merge → Upsert → 喂索引”，改一边容易漏另一边。
 3. **绕过门面的修改不会重分析。** 直接调 `Manager.Modify` 能改文件，但描述和索引不会更新，只能等 T2 巡检靠 checksum 发现。接口上没有任何提示。
 4. **`init.sql` 不是完整表结构。** `MetaRow` 用到的 `missing_rounds`、`moved_from` 在 `init.sql` 里没有，只在 `internal/repo/schema.go` 的列清单里（另外还有 `visibility`、`group_id`）。只看 `init.sql` 会以为这些列不存在。

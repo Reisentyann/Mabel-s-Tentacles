@@ -41,10 +41,27 @@ func Or(children ...Expr) Expr { return Expr{Or: children} }
 // Not 构造非组合（子表达式不命中）。
 func Not(child Expr) Expr { return Expr{Not: &child} }
 
-// IsEmpty 空表达式判定（零叶子零组合）——调用方据此短路成空集，
-// 不把空查询误当"全集"。
+// IsEmpty 空表达式判定：不含任何叶子即为空（递归判定——And/Or 的子项
+// 全空、Not 的子项为空，都算空）。调用方据此短路成空集，不把空查询误当
+// "全集"；索引求值与 Leaves()（SQL 降级）都跳过空子项，两边口径一致。
 func (e Expr) IsEmpty() bool {
-	return e.Cond == nil && len(e.And) == 0 && len(e.Or) == 0 && e.Not == nil
+	if e.Cond != nil {
+		return false
+	}
+	if e.Not != nil && !e.Not.IsEmpty() {
+		return false
+	}
+	for _, c := range e.And {
+		if !c.IsEmpty() {
+			return false
+		}
+	}
+	for _, c := range e.Or {
+		if !c.IsEmpty() {
+			return false
+		}
+	}
+	return true
 }
 
 // Count 叶子条件总数（含嵌套组合，日志/诊断用）。
