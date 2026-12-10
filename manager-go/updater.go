@@ -31,6 +31,10 @@ const backfillPageSize = 100
 // ghostSoftDeleteRounds 盘上连续缺失多少轮后软删除元数据（字段字典 10.4）。
 const ghostSoftDeleteRounds = 3
 
+// ErrSuperseded 分析在锁外进行，期间别的写路径（T1 / 修改）已提交了更新的内容：
+// 本次结果过期，放弃写回，库与索引保持对方的新值。下一轮 T2 会按新内容重新判断。
+var ErrSuperseded = errors.New("manager: file changed during analysis, result discarded")
+
 // AnalyzeReport T3 单文件重分析的产出报告（MCP analyze_file / HTTP analyze
 // 返回给 agent 的事实视图）。
 type AnalyzeReport struct {
@@ -146,7 +150,11 @@ func (m *Manager) Backfill(ctx context.Context, batch int) (int, error) {
 				continue
 			}
 			if _, aerr := m.analyze(ctx, row); aerr != nil {
-				slog.Warn("backfill analyze failed", "path", row.Path, "error", aerr)
+				if errors.Is(aerr, ErrSuperseded) {
+					slog.Info("backfill result superseded by concurrent write", "path", row.Path)
+				} else {
+					slog.Warn("backfill analyze failed", "path", row.Path, "error", aerr)
+				}
 				continue
 			}
 			analyzed++
@@ -216,6 +224,11 @@ func (m *Manager) analyze(ctx context.Context, row MetaRow) (*AnalyzeReport, err
 		if oldRow != nil {
 			if oldRow.IsDeleted {
 				return ErrDeleted
+			}
+			// 锁内复核：库里的 checksum 既不是分析开始时读到的、也不是本次算出的，
+			// 说明分析期间有人写入了更新的内容——旧结果不得覆盖新值。
+			if oldRow.Checksum != row.Checksum && oldRow.Checksum != cs {
+				return ErrSuperseded
 			}
 			old = describer.AttrsFromJSON(oldRow.Attributes)
 		}
