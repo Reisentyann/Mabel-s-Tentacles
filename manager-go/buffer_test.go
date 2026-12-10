@@ -50,8 +50,11 @@ func TestBufferPutGetHit(t *testing.T) {
 func TestBufferSnapshot(t *testing.T) {
 	abs := newBufFile(t, "v1")
 	buf := newFileBuffer(64<<20, 5<<20)
-	orig := []byte("v1")
-	buf.put("u1", bufEntry{path: abs, size: int64(len(orig)), modTime: time.Now(), content: orig})
+	// modTime 必须取盘上真实值：get 会 stat 对拍，用 time.Now() 只有恰好落在
+	// 同一时钟刻度时才相等（Windows 上时过时不过）
+	e := entryOf(t, abs, "v1")
+	orig := e.content
+	buf.put("u1", e)
 	orig[0] = 'X' // 调用方后续改原数组
 
 	got, ok := buf.get("u1")
