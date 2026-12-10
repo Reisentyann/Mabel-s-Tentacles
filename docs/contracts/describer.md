@@ -203,10 +203,10 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 
 | 调用方 | 用到 | 场景 |
 |---|---|---|
-| 编排机 `mcp-server-go/core/executor.go` | Analyze、MergeResults、AttrsFromJSON（写回，待改 ParseAttrs） | 写入文件后立即分析入库 |
-| 编排机 `mcp-server-go/core/describe.go` | LLMStore、AttrsFromJSON（写回，待改 ParseAttrs） | 模型写 llm 字段 |
+| 编排机 `mcp-server-go/core/executor.go` | Analyze、MergeResults、ParseAttrs（写回） | 写入文件后立即分析入库 |
+| 编排机 `mcp-server-go/core/describe.go` | LLMStore、ParseAttrs（写回） | 模型写 llm 字段 |
 | 编排机 `search.go`、`maintenance.go`、`listindexfields` | AttrsFromJSON | 只读（喂索引 / 排序） |
-| 管理机 `manager-go/updater.go` | Analyze、MergeResults、IsStale、CurrentVersions、AttrsFromJSON（:220 写回，待改 ParseAttrs） | 巡检与回填 |
+| 管理机 `manager-go/updater.go` | Analyze、MergeResults、IsStale、CurrentVersions、AttrsFromJSON（只读）、ParseAttrs（:220 写回） | 巡检与回填 |
 | 管理机 `manager-go/buffer.go` | MaxFullBytes | 缓存上限 |
 | 夹具生成器 `test/tools/...domain-text` | Analyze、MergeResults | 测试夹具 |
 
@@ -239,9 +239,9 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 以上改动对正常文件的输出**没有变化**，所以没有升任何家族的 `FamilyVersion`（升版本会触发全库重分析）。
 超限图片以前会让进程崩溃、从未成功入库，不存在需要回填的旧数据。
 
-### 9.2 需要调用方配合（在 feature-manager / feature-orchestrator 上处理）
+### 9.2 需要调用方配合（已于 2026-12-10 在 feature-describer 上处理）
 
-- **写回路径改用 `ParseAttrs`。** 下面 3 处是“读旧 attributes → 合并 → 写回”，目前仍用 `AttrsFromJSON`：
+- **写回路径改用 `ParseAttrs`。** 下面 3 处是“读旧 attributes → 合并 → 写回”，已改用 `ParseAttrs`，解析失败记 ERROR 并中止写回（库内原值不动；损坏行需人工修复，不会自愈）：
 
   | 位置 | 机器 |
   |---|---|
@@ -249,11 +249,9 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
   | `mcp-server-go/core/executor.go:96` | 编排机 |
   | `mcp-server-go/core/describe.go:55` | 编排机 |
 
-  JSON 损坏时它们会拿空 map 合并写回，**库里原有的 `llm-*` 等字段会被覆盖丢失**。
-  应改为：`ParseAttrs` 报错就中止这次写回并记日志。描述机这边只能打 WARN，拦不住调用方写回。
-
-  **当前优先级：低（2026-12-07）。** llm 轨代码（`LLMStore`、`describe_file`）已有，但还没接入实际的 AI 交互流程，
-  库里暂无 `llm-*` 数据，这个风险目前不会造成损失。接入 AI 写字段之前必须先改完这 3 处。
+  原问题：JSON 损坏时它们会拿空 map 合并写回，库里原有的 `llm-*` 等字段会被覆盖丢失。
+  描述机这边只能打 WARN，拦不住调用方写回，所以由调用方在写回前中止。
+  尚无专门构造损坏 JSON 走这 3 条路径的测试。
   其余调用点（`updater.go:121/144`、`maintenance.go:44`、`search.go`、`listindexfields`）只读，继续用 `AttrsFromJSON` 即可。
 
 ### 9.3 保留现状

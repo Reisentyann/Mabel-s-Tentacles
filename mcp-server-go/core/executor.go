@@ -93,7 +93,12 @@ func (o *Orchestrator) executeUnlocked(ctx context.Context, ev Event) (report *R
 	if meta.IsDeleted {
 		return &Report{UUID: meta.UUID, Visibility: ev.Visibility}, nil
 	}
-	old := describer.AttrsFromJSON(meta.Attributes)
+	// 写回路径：旧 attrs 损坏时中止，否则空 map 合并会覆盖库里的 llm-* 等字段
+	old, perr := describer.ParseAttrs(meta.Attributes)
+	if perr != nil {
+		slog.Error("executor: corrupt attributes, write-back aborted", "path", ev.Path, "uuid", meta.UUID, "error", perr)
+		return nil, fmt.Errorf("parse old attributes: %w", perr)
+	}
 	name := ev.Path
 	if s, ok := o.opts.Store.(interface {
 		AnalysisName(context.Context, string) (string, error)

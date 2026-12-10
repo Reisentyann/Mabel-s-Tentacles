@@ -217,7 +217,13 @@ func (m *Manager) analyze(ctx context.Context, row MetaRow) (*AnalyzeReport, err
 			if oldRow.IsDeleted {
 				return ErrDeleted
 			}
-			old = describer.AttrsFromJSON(oldRow.Attributes)
+			// 写回路径：旧 attrs 损坏时中止，否则空 map 合并会覆盖库里的 llm-* 等字段
+			parsed, perr := describer.ParseAttrs(oldRow.Attributes)
+			if perr != nil {
+				slog.Error("updater: corrupt attributes, write-back aborted", "path", path, "error", perr)
+				return fmt.Errorf("parse old attributes: %w", perr)
+			}
+			old = parsed
 		}
 		merged := describer.MergeResults(old, results, time.Now())
 
