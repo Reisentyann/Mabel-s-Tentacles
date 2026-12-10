@@ -200,4 +200,4 @@ Expr 表达式树 ──► Query ──► uuid 列表（升序）
 3. **漏喂食只能靠重启修复。** 索引没有和数据库对账的机制；`execute_command` 这类绕过写路径的改动要等管理机巡检发现后才补喂，其他漏喂只能等下次重启重建。
 4. **内存翻倍。** 桶之外还存了一份完整 attributes 镜像（为了 `ne` / `exists` / `contains` / `Not`）。个人库没问题，库大了要注意。
 5. **`Not` 的全集不含空文件。** 补集是在镜像上取的，attributes 为空的文件不在镜像里，所以 `Not(...)` 永远圈不到它们。目前几乎不会有空 attributes 的文件，影响很小。
-6. **管理机的 `IndexSink` 只是兼容保留。** `manager-go/manager.go` 注释写着 “retained for source compatibility; indexing is coordinated by core”，实际喂食经编排机转发。管理机契约里需要说清楚这一层。
+6. **（已在 feature-manager 澄清）管理机的 `IndexSink` 不是兼容残留。** 它是 T2/T3 喂索引的唯一在用通道，经编排机 `ManagerIndexSinkBound()` 转发；`manager.go` 注释与管理机契约 §9.1 已改正。
