@@ -349,7 +349,11 @@ func (o *Orchestrator) RebuildIndex(ctx context.Context) error {
 			if r.UUID == "" {
 				continue
 			}
-			all[r.UUID] = describer.AttrsFromJSON(r.Attributes)
+			attrs, err := describer.ParseAttrs(r.Attributes)
+			if err != nil {
+				return fmt.Errorf("rebuild index: invalid attributes for uuid %s: %w", r.UUID, err)
+			}
+			all[r.UUID] = attrs
 		}
 	}
 	if err := o.opts.Index.Rebuild(all); err != nil {

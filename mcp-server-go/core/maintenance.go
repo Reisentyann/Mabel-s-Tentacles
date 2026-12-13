@@ -112,10 +112,8 @@ func (o *Orchestrator) runMaintenance(ctx context.Context, uuid string, ev Event
 		slog.Error("file maintenance failed", "uuid", uuid, "path", ev.Path, "kind", ev.Kind, "session", ev.SessionID, "user", ev.Actor.Name, "job", id, "error", err, "state_error", stateErr, "duration", time.Since(start).String())
 		return err
 	}
-	// prepared 也可恢复，ready 写失败不会丢失已完成文件操作。
-	if err := st.FinishMaintenance(ctx, id, "ready", ""); err != nil {
-		return fmt.Errorf("file maintenance completed; job %d awaits recovery: %w", id, err)
-	}
+	// 请求正在处理该任务，保持 prepared，避免周期任务同时认领。
+	// 如果进程在完成前退出，启动恢复会将它改为 ready。
 	return o.processMaintenance(ctx, st, repo.MaintenanceJob{ID: id, UUID: uuid, Kind: string(ev.Kind), Session: ev.SessionID, User: ev.Actor.Name})
 }
 

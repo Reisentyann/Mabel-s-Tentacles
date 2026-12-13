@@ -1043,6 +1043,17 @@ func TestRebuildIndex(t *testing.T) {
 	if _, ok := all["uuid-a.txt"]; !ok {
 		t.Fatalf("uuid-a.txt missing from rebuild: %v", all)
 	}
+	if _, err := ms.UpsertMetadata(ctx, &repo.FileMetadata{
+		FilePath: "corrupt.txt", Attributes: []byte(`["unexpected array"]`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.RebuildIndex(ctx); err == nil {
+		t.Fatal("expected rebuild to reject malformed attribute snapshots")
+	}
+	if _, rebuilds := idx.snapshot(); rebuilds != 1 {
+		t.Fatalf("invalid snapshots were published: %d rebuilds", rebuilds)
+	}
 
 	// 未装配索引源 → 明确报错
 	o2, err := New(Options{DataDir: "x", Store: newMemStore()})
