@@ -11,6 +11,19 @@ import (
 	"testing"
 )
 
+func TestUpdateReleasesEmptyBucketType(t *testing.T) {
+	ix := New()
+	ix.Update("a", nil, map[string]any{"custom": "old"})
+	ix.Update("a", nil, map[string]any{"custom": 42})
+	if got := q(t, ix, Leaf("custom", OpGt, 40)); !reflect.DeepEqual(got, []string{"a"}) {
+		t.Fatalf("numeric query after type change = %v", got)
+	}
+	ix.Update("a", nil, nil)
+	if got := ix.Stats(); got != (Stats{}) {
+		t.Fatalf("stats after removing last value = %+v", got)
+	}
+}
+
 func q(t *testing.T, ix Indexer, e Expr) []string {
 	t.Helper()
 	got, err := ix.Query(e)

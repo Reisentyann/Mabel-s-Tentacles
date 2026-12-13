@@ -26,6 +26,7 @@ import (
 // query 返回的集合是桶内部集合（只读约定：调用方不得改写）——
 // And/Or 组合只读不拷贝，个人库量级下省一次大集拷贝。
 type bucket interface {
+	empty() bool
 	// add 将 uuid 挂入值对应的位（多值字段一桶多挂）。
 	add(uuid string, v any)
 	// remove 将 uuid 从值对应的位移除。
@@ -38,6 +39,10 @@ type bucket interface {
 	// 由外层（mem.Catalog）补齐，截断（CatalogValueLimit）也归外层。
 	catalog() FieldInfo
 }
+
+func (b *enumBucket) empty() bool  { return len(b.m) == 0 }
+func (b *multiBucket) empty() bool { return len(b.m) == 0 }
+func (b *numBucket) empty() bool   { return len(b.sorted) == 0 }
 
 // enumBucket 枚举 / bool / 单值字符串桶：map[值]→uuid 集合，等值 O(1)。
 // 适用：cod-image-family、cod-text-language、cod-text-eol、

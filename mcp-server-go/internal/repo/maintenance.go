@@ -27,8 +27,16 @@ type MaintenanceStore interface {
 
 func (s *pgxStore) PrepareMaintenance(ctx context.Context, uuid, kind, session, user string) (int64, error) {
 	var id int64
-	err := s.pool.QueryRow(ctx, `INSERT INTO metadata_maintenance_jobs(uuid,kind,session_id,actor,status)
-		VALUES($1,$2,$3,$4,'prepared') RETURNING id`, uuid, kind, session, user).Scan(&id)
+	err := s.pool.QueryRow(ctx, `WITH intake AS (
+		UPDATE metadata_maintenance_jobs SET kind=$2,session_id=$3,actor=$4,updated_at=NOW()
+		WHERE uuid=$1 AND kind='intake' AND status='prepared' AND $2 IN ('write','copy')
+		RETURNING id
+	), created AS (
+		INSERT INTO metadata_maintenance_jobs(uuid,kind,session_id,actor,status)
+		SELECT $1,$2,$3,$4,'prepared' WHERE NOT EXISTS (SELECT 1 FROM intake)
+		RETURNING id
+	)
+	SELECT id FROM intake UNION ALL SELECT id FROM created`, uuid, kind, session, user).Scan(&id)
 	return id, err
 }
 

@@ -410,6 +410,10 @@ func (m *memIndexer) mountWith(field, uuid string, v any, bulk bool) {
 func (m *memIndexer) unmount(field, uuid string, v any) {
 	if b, ok := m.buckets[field]; ok {
 		b.remove(uuid, v)
+		// An empty bucket must not keep the field's former type alive.
+		if b.empty() {
+			delete(m.buckets, field)
+		}
 	}
 }
 

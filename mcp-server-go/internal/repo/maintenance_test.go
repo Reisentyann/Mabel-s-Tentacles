@@ -67,8 +67,11 @@ func TestMaintenancePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs, err = st.PendingMaintenance(ctx, 10)
-	if err != nil || len(jobs) != 1 || jobs[0].ID != id {
+	if err != nil || len(jobs) != 2 || jobs[0].Kind != "processing-check" || jobs[1].ID != id {
 		t.Fatalf("recovery claim: %v %v", jobs, err)
+	}
+	if err := st.FinishMaintenance(ctx, jobs[0].ID, "done", ""); err != nil {
+		t.Fatal(err)
 	}
 	jobs, err = st.PendingMaintenance(ctx, 10)
 	if err != nil || len(jobs) != 0 {

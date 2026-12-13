@@ -47,6 +47,13 @@ func TestReserveMetaPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, `CREATE TEMP TABLE metadata_maintenance_jobs (
+		id bigserial PRIMARY KEY, uuid uuid NOT NULL, kind text NOT NULL, status text NOT NULL,
+		session_id text NOT NULL DEFAULT '', actor text NOT NULL DEFAULT '',
+		attempts int NOT NULL DEFAULT 0, next_attempt_at timestamptz NOT NULL DEFAULT now(),
+		updated_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		t.Fatal(err)
+	}
 	st := &pgxStore{pool: pool}
 	if _, err := pool.Exec(ctx, `CREATE TEMP TABLE move_operations(uuid uuid primary key,source_path text,target_path text,status text,updated_at timestamptz default now(),parent_uuid uuid,display_name text default '',source_extension text default '',target_extension text default '')`); err != nil {
 		t.Fatal(err)
@@ -58,6 +65,13 @@ func TestReserveMetaPostgres(t *testing.T) {
 	}
 	if err := a.CompleteIntake(ctx, "~alice/note.txt", uuid); err != nil {
 		t.Fatal(err)
+	}
+	var intakeJob int64
+	if err := pool.QueryRow(ctx, `SELECT id FROM metadata_maintenance_jobs WHERE uuid=$1 AND kind='intake' AND status='prepared'`, uuid).Scan(&intakeJob); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.PrepareMaintenance(ctx, uuid, "write", "session", "alice"); err != nil || got != intakeJob {
+		t.Fatalf("prepare reused job = %d, %v; want %d", got, err, intakeJob)
 	}
 	for _, deleted := range []bool{false, true} {
 		_, err = pool.Exec(ctx, `UPDATE file_metadata SET missing_rounds=2,
@@ -147,6 +161,13 @@ func TestReserveMetaPostgres(t *testing.T) {
 	}
 	if err := a.CompleteIntake(ctx, "~alice/atomic.txt", newID); err != nil {
 		t.Fatal(err)
+	}
+	if err := st.RecoverMaintenanceClaims(ctx); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := st.PendingMaintenance(ctx, 10)
+	if err != nil || len(jobs) != 2 || jobs[1].UUID != newID || jobs[1].Kind != "intake" {
+		t.Fatalf("recovered jobs = %+v, %v", jobs, err)
 	}
 	if err := a.CreateDirectory(ctx, "~alice/dest"); err != nil {
 		t.Fatal(err)

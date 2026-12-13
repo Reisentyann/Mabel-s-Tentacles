@@ -559,7 +559,14 @@ func (s *pgxStore) ReserveMeta(ctx context.Context, logicPath string) (string, e
 }
 
 func (s *pgxStore) CompleteIntake(ctx context.Context, logicPath, uuid string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE intake_operations SET status='stored', updated_at=NOW() WHERE file_path=$1 AND uuid=$2 AND status='reserved'`, logicPath, uuid)
+	// Record the refresh in the same statement that makes the intake visible.
+	// Startup recovery handles this job even if the caller never submits an event.
+	tag, err := s.pool.Exec(ctx, `WITH stored AS (
+		UPDATE intake_operations SET status='stored', updated_at=NOW()
+		WHERE file_path=$1 AND uuid=$2 AND status='reserved' RETURNING uuid
+	)
+	INSERT INTO metadata_maintenance_jobs(uuid,kind,status)
+	SELECT uuid,'intake','prepared' FROM stored`, logicPath, uuid)
 	if err != nil {
 		return err
 	}
