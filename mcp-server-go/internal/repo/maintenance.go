@@ -49,9 +49,12 @@ func (s *pgxStore) FinishMaintenance(ctx context.Context, id int64, status, mess
 }
 
 func (s *pgxStore) PendingMaintenance(ctx context.Context, limit int) ([]MaintenanceJob, error) {
+	// An intake job is created only after publication. Give the request a
+	// minute to enqueue it, then allow the periodic worker to take over.
 	rows, err := s.pool.Query(ctx, `WITH candidates AS (
 		SELECT id FROM metadata_maintenance_jobs
 		WHERE status='ready' OR (status='retry' AND attempts<3 AND next_attempt_at<=NOW())
+		OR (status='prepared' AND kind='intake' AND updated_at<=NOW()-INTERVAL '1 minute')
 		ORDER BY id LIMIT $1 FOR UPDATE SKIP LOCKED
 	), claimed AS (
 		UPDATE metadata_maintenance_jobs j SET status='processing', updated_at=NOW()

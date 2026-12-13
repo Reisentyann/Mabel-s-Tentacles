@@ -162,10 +162,20 @@ func TestReserveMetaPostgres(t *testing.T) {
 	if err := a.CompleteIntake(ctx, "~alice/atomic.txt", newID); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RecoverMaintenanceClaims(ctx); err != nil {
+	if jobs, err := st.PendingMaintenance(ctx, 10); err != nil || len(jobs) != 0 {
+		t.Fatalf("claimed fresh intake = %+v, %v", jobs, err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE metadata_maintenance_jobs SET updated_at=NOW()-INTERVAL '2 minutes' WHERE uuid=$1`, newID); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := st.PendingMaintenance(ctx, 10)
+	if err != nil || len(jobs) != 1 || jobs[0].UUID != newID || jobs[0].Kind != "intake" {
+		t.Fatalf("claimed overdue intake = %+v, %v", jobs, err)
+	}
+	if err := st.RecoverMaintenanceClaims(ctx); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err = st.PendingMaintenance(ctx, 10)
 	if err != nil || len(jobs) != 2 || jobs[1].UUID != newID || jobs[1].Kind != "intake" {
 		t.Fatalf("recovered jobs = %+v, %v", jobs, err)
 	}

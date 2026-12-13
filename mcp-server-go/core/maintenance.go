@@ -141,7 +141,7 @@ func (o *Orchestrator) processMaintenance(ctx context.Context, st repo.Maintenan
 				}
 			}
 			if err == nil {
-				_, err = o.executeUnlocked(ctx, Event{Kind: KindAnalyze, Path: meta.FilePath, SessionID: job.Session, Actor: Actor{Name: job.User}})
+				_, err = o.executeUnlocked(ctx, Event{Kind: KindAnalyze, UUID: job.UUID, Path: meta.FilePath, SessionID: job.Session, Actor: Actor{Name: job.User}})
 			}
 		}
 	}

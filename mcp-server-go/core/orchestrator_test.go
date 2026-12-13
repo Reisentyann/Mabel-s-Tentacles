@@ -1206,7 +1206,9 @@ func TestSubmitWriteCompletesMaintenanceJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uuid := intakeSeed(t, store, dir, "doc.txt", "hello world")
+	// The queued path has since been reused by a different file.
+	uuid := intakeSeed(t, store, dir, "renamed.txt", "hello world")
+	intakeSeed(t, store, dir, "doc.txt", "replacement")
 	jobID, err := store.PrepareMaintenance(ctx, uuid, string(KindWrite), "s1", "alice")
 	if err != nil {
 		t.Fatal(err)

@@ -69,28 +69,31 @@ func (o *Orchestrator) executeUnlocked(ctx context.Context, ev Event) (report *R
 	if ev.Kind == KindMove {
 		return &Report{UUID: "", Visibility: ev.Visibility}, nil
 	}
-	if ev.Kind == KindAnalyze {
-		meta, err := o.opts.Store.GetMetadata(ctx, ev.Path)
-		if err != nil {
-			return nil, err
-		}
-		if meta == nil || meta.IsDeleted {
-			return nil, fmt.Errorf("file unavailable for analysis")
-		}
-		ev.Path = meta.FilePath
-	}
 	// 占位行先行（write/copy 工具层经管理机 Reserve）：行必有 uuid——
 	// 物理路径由 uuid 派生（intake 域口径，agent 只见逻辑键）。
 	// 旧 attrs 一并前置读取（读-改-写的旧值侧）。
-	meta, gerr := o.opts.Store.GetMetadata(ctx, ev.Path)
+	var meta *repo.FileMetadata
+	var gerr error
+	if ev.UUID != "" {
+		// Queued events may outlive a rename or reuse of their original path.
+		var rows map[string]*repo.FileMetadata
+		rows, gerr = o.opts.Store.GetMetadataByUUIDs(ctx, []string{ev.UUID})
+		meta = rows[ev.UUID]
+	} else {
+		meta, gerr = o.opts.Store.GetMetadata(ctx, ev.Path)
+	}
 	if gerr != nil && !errors.Is(gerr, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("get metadata: %w", gerr)
 	}
 	if meta == nil {
-		return nil, fmt.Errorf("no meta row for %q (intake first)", ev.Path)
+		return nil, fmt.Errorf("no meta row for path %q, uuid %q (intake first)", ev.Path, ev.UUID)
 	}
+	ev.Path = meta.FilePath
 	// 软删早退：若该文件在排队在途期间已被删除，早退避免重新落库并防复活进索引机
 	if meta.IsDeleted {
+		if ev.Kind == KindAnalyze {
+			return nil, fmt.Errorf("file unavailable for analysis")
+		}
 		return &Report{UUID: meta.UUID, Visibility: ev.Visibility}, nil
 	}
 	// 写回路径：旧 attrs 损坏时中止，否则空 map 合并会覆盖库里的 llm-* 等字段
