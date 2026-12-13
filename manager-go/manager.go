@@ -3,7 +3,14 @@
 
 package manager
 
-import "sync"
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
 
 // IndexSink 索引喂食通道：T2 回填 / T3 重分析写库后、幽灵软删后经它通知索引。
 // 这是管理机侧唯一在用的喂索引路径，不是兼容残留——删掉它回填后索引就不更新。
@@ -38,6 +45,33 @@ func (m *Manager) runMetaUpdate(fn func() error) error {
 		return m.metaUpdate(fn)
 	}
 	return fn()
+}
+
+// CheckStorage probes the same write, sync and hard-link publication used by
+// intake. Keep probe files separate from real file paths and remove them on exit.
+func (m *Manager) CheckStorage() (err error) {
+	if m.dataDir == "" {
+		return errors.New("data directory is empty")
+	}
+	if err := os.MkdirAll(m.dataDir, 0o755); err != nil {
+		return fmt.Errorf("create data directory: %w", err)
+	}
+	probe, err := os.MkdirTemp(m.dataDir, ".startup-check-")
+	if err != nil {
+		return fmt.Errorf("create storage probe: %w", err)
+	}
+	target := filepath.Join(probe, "probe")
+	defer func() {
+		for _, path := range []string{target, target + ".partial", probe} {
+			if cleanupErr := os.Remove(path); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
+				err = errors.Join(err, fmt.Errorf("remove storage probe: %w", cleanupErr))
+			}
+		}
+	}()
+	if _, err := publishNewFile(target, strings.NewReader("startup check")); err != nil {
+		return fmt.Errorf("publish storage probe: %w", err)
+	}
+	return nil
 }
 
 // New 构造管理机。dataDir 为 data 目录根；sink 与 extMime 允许 nil

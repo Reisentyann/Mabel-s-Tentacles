@@ -71,8 +71,7 @@ func main() {
 	// 三机经编排机串联（2026-09-06 接线批次）：
 	//   - indexer 实例同时注入编排机（T1/describe/copy 喂食 + 检索门面）与
 	//     管理机（T2/T3 喂食）——喂食链全点亮
-	//   - 启动全量 Rebuild（DB 是事实源，索引是派生缓存）；失败仅告警，
-	//     检索自动降级 SQL，服务照常起
+	//   - 启动全量 Rebuild（DB 是事实源，索引是派生缓存），成功后才开放服务
 	//   - 写路径走编排机事件队列（异步）；describe 走同步入口
 	idx := indexer.New()
 	orch, err := core.New(core.Options{
@@ -102,11 +101,16 @@ func main() {
 		BaseURL: dlBase,
 	})
 	orch.BindManager(mgr)
+	if err := mgr.CheckStorage(); err != nil {
+		slog.Error("startup storage check failed", "data_dir", cfg.DataDir, "error", err)
+		os.Exit(1)
+	}
+	slog.Info("startup storage check passed", "data_dir", cfg.DataDir)
 	// 仅收敛上次进程未确认的入库：确认盘上已完成文件，或归档空占位释放名称。
 	// 不做轮询，下一次启动可安全重复执行。
 	if recoveredMoves, err := mgr.RecoverPendingMoveOps(ctx); err != nil {
 		slog.Error("recover pending moves failed", "error", err)
-		return
+		os.Exit(1)
 	} else {
 		slog.Info("pending moves recovered", "completed", len(recoveredMoves))
 		if ms, ok := st.(repo.MaintenanceStore); ok {
@@ -118,20 +122,24 @@ func main() {
 		}
 	}
 	if completed, archived, err := mgr.RecoverPendingIntakes(ctx); err != nil {
-		slog.Warn("intake recovery failed", "completed", completed, "archived", archived, "error", err)
+		slog.Error("intake recovery failed", "completed", completed, "archived", archived, "error", err)
+		os.Exit(1)
 	} else if completed != 0 || archived != 0 {
 		slog.Info("intake recovery complete", "completed", completed, "archived", archived)
 	}
 	if err := orch.RebuildIndex(ctx); err != nil {
-		slog.Warn("index rebuild failed, search degrades to SQL until next restart", "error", err)
+		slog.Error("startup index rebuild failed", "error", err)
+		os.Exit(1)
 	}
 	if err := orch.RecoverMaintenanceClaims(ctx); err != nil {
 		slog.Error("maintenance claim recovery failed", "error", err)
-		return
+		os.Exit(1)
 	}
 	if err := orch.RetryMaintenance(ctx, 100); err != nil {
-		slog.Warn("maintenance recovery failed", "error", err)
+		slog.Error("startup maintenance scan failed", "error", err)
+		os.Exit(1)
 	}
+	slog.Info("startup health checks passed")
 	orch.Start(ctx)
 	go maintenanceLoop(ctx, orch)
 
