@@ -75,7 +75,7 @@ func (o *Orchestrator) executeUnlocked(ctx context.Context, ev Event) (report *R
 	var meta *repo.FileMetadata
 	var gerr error
 	if ev.UUID != "" {
-		// Queued events may outlive a rename or reuse of their original path.
+		// 排队期间文件可能已改名，旧路径也可能被其他文件占用。
 		var rows map[string]*repo.FileMetadata
 		rows, gerr = o.opts.Store.GetMetadataByUUIDs(ctx, []string{ev.UUID})
 		meta = rows[ev.UUID]
@@ -87,6 +87,9 @@ func (o *Orchestrator) executeUnlocked(ctx context.Context, ev Event) (report *R
 	}
 	if meta == nil {
 		return nil, fmt.Errorf("no meta row for path %q, uuid %q (intake first)", ev.Path, ev.UUID)
+	}
+	if ev.UUID != "" && ev.Path != "" && ev.Path != meta.FilePath {
+		slog.Debug("queued refresh resolved to current path", "uuid", ev.UUID, "job", ev.MaintenanceJobID, "kind", ev.Kind, "queued_path", ev.Path, "path", meta.FilePath)
 	}
 	ev.Path = meta.FilePath
 	// 软删早退：若该文件在排队在途期间已被删除，早退避免重新落库并防复活进索引机

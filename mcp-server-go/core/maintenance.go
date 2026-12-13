@@ -183,6 +183,7 @@ func (o *Orchestrator) RetryMaintenance(ctx context.Context, limit int) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		slog.Debug("periodic maintenance processing job", "job", job.ID, "uuid", job.UUID, "kind", job.Kind, "attempts", job.Attempts)
 		o.updateMu.Lock()
 		err := o.processMaintenance(ctx, st, job)
 		o.updateMu.Unlock()
