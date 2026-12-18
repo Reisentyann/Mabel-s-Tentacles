@@ -164,9 +164,10 @@ func (o *Orchestrator) processMaintenance(ctx context.Context, st repo.Maintenan
 }
 
 // RetryMaintenance 一轮最多处理 limit 项；三次失败保留记录待人工处理。
+// 锁粒度同 Backfill：认领在锁外（DB 侧 SKIP LOCKED 原子认领，不需要 updateMu），
+// 每个任务单独持 updateMu、处理完即放——maintenanceLoop 每分钟跑一轮，
+// 整轮持锁会让积压任务期间的 agent 写入、llm 标注、T2 回填全部排队。
 func (o *Orchestrator) RetryMaintenance(ctx context.Context, limit int) error {
-	o.updateMu.Lock()
-	defer o.updateMu.Unlock()
 	st, ok := o.opts.Store.(repo.MaintenanceStore)
 	if !ok {
 		return nil
@@ -182,7 +183,10 @@ func (o *Orchestrator) RetryMaintenance(ctx context.Context, limit int) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := o.processMaintenance(ctx, st, job); err != nil {
+		o.updateMu.Lock()
+		err := o.processMaintenance(ctx, st, job)
+		o.updateMu.Unlock()
+		if err != nil {
 			slog.Warn("maintenance retry deferred", "job", job.ID, "uuid", job.UUID, "error", err)
 		}
 	}

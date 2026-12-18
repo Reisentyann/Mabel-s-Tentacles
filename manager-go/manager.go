@@ -5,7 +5,10 @@ package manager
 
 import "sync"
 
-// IndexSink is retained for source compatibility; indexing is coordinated by core.
+// IndexSink 索引喂食通道：T2 回填 / T3 重分析写库后、幽灵软删后经它通知索引。
+// 这是管理机侧唯一在用的喂索引路径，不是兼容残留——删掉它回填后索引就不更新。
+// 装配时传编排机的 ManagerIndexSinkBound()：它在 updateMu 内按 uuid 重读 DB 快照再喂索引，
+// 管理机本身不持有、不 import 索引机。nil = 不喂食。
 type IndexSink interface {
 	Update(uuid string, old, new map[string]any)
 }

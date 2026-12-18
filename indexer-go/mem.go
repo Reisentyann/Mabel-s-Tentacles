@@ -7,6 +7,7 @@
 package indexer
 
 import (
+	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -64,14 +65,21 @@ func (m *memIndexer) eval(e Expr) (map[string]struct{}, error) {
 	case e.Cond != nil:
 		return m.evalLeaf(*e.Cond)
 	case e.Not != nil:
+		if e.Not.IsEmpty() {
+			return map[string]struct{}{}, nil // Not(空) 也是空表达式，不当全集
+		}
 		child, err := m.eval(*e.Not)
 		if err != nil {
 			return nil, err
 		}
 		return m.complement(child), nil
 	case len(e.And) > 0:
+		// 空子表达式不构成约束，跳过——与 Leaves()（SQL 降级）口径一致
 		sets := make([]map[string]struct{}, 0, len(e.And))
 		for _, c := range e.And {
+			if c.IsEmpty() {
+				continue
+			}
 			s, err := m.eval(c)
 			if err != nil {
 				return nil, err
@@ -82,6 +90,9 @@ func (m *memIndexer) eval(e Expr) (map[string]struct{}, error) {
 	case len(e.Or) > 0:
 		sets := make([]map[string]struct{}, 0, len(e.Or))
 		for _, c := range e.Or {
+			if c.IsEmpty() {
+				continue
+			}
 			s, err := m.eval(c)
 			if err != nil {
 				return nil, err
@@ -94,12 +105,15 @@ func (m *memIndexer) eval(e Expr) (map[string]struct{}, error) {
 	}
 }
 
-// evalLeaf 叶子求值：扫描型 op（ne/exists/contains）走 attrs 镜像，
-// 其余走字段桶；从未出现可索引值的字段 = 无命中（空集，不报错）。
+// evalLeaf 叶子求值：扫描型 op（exists/contains）走 attrs 镜像，
+// ne 为「有键 且 eq 不命中」，其余走字段桶；
+// 从未出现可索引值的字段 = 无命中（空集，不报错）。
 func (m *memIndexer) evalLeaf(c Condition) (map[string]struct{}, error) {
 	switch c.Op {
-	case OpNe, OpExists, OpContains:
+	case OpExists, OpContains:
 		return m.scanSet(c), nil
+	case OpNe:
+		return m.neSet(c)
 	}
 	b, ok := m.buckets[c.Field]
 	if !ok {
@@ -120,11 +134,34 @@ func (m *memIndexer) complement(child map[string]struct{}) map[string]struct{} {
 	return out
 }
 
+// neSet ne 的求值（调用方已持读锁）：有该键 且 不在 eq 结果里。
+// 直接复用桶的 eq，口径与 eq 完全一致——数组字段即「不含该元素」，
+// 数字字符串 "3" 与 3 视为相等。缺键不算（"无该键"≠"值不等于"，
+// 缺键用 exists=false）。值不可作 eq 键时与 eq 同样报错。
+func (m *memIndexer) neSet(c Condition) (map[string]struct{}, error) {
+	var hit map[string]struct{}
+	if b, ok := m.buckets[c.Field]; ok {
+		s, err := b.query(Condition{Field: c.Field, Op: OpEq, Value: c.Value})
+		if err != nil {
+			return nil, err
+		}
+		hit = s // 桶内只读集，仅查不改
+	}
+	out := map[string]struct{}{}
+	for uuid, a := range m.attrs {
+		if _, has := a[c.Field]; !has {
+			continue
+		}
+		if _, eq := hit[uuid]; !eq {
+			out[uuid] = struct{}{}
+		}
+	}
+	return out, nil
+}
+
 // scanSet 扫描型 op 的镜像求集（调用方已持读锁）：
 //   - exists：键存在性（Value=bool；true=有键，false=无键——"没有 X 的
 //     文件"由此查，缺键信息只在镜像里可见）
-//   - ne：有该键且值不同（缺键不算——语义上"无该键"≠"值不等于"；
-//     归一化比较，数值族 int 3 ≠ float64 3 不成立）
 //   - contains：字符串字段包含子串；数组字段任一元素包含即中
 //     （Value 须为 string，解析层已校验）
 func (m *memIndexer) scanSet(c Condition) map[string]struct{} {
@@ -135,10 +172,6 @@ func (m *memIndexer) scanSet(c Condition) map[string]struct{} {
 		case OpExists:
 			want, _ := c.Value.(bool)
 			if has == want {
-				out[uuid] = struct{}{}
-			}
-		case OpNe:
-			if has && !sameValue(v, c.Value) {
 				out[uuid] = struct{}{}
 			}
 		case OpContains:
@@ -287,20 +320,34 @@ func (m *memIndexer) Update(uuid string, old, new map[string]any) {
 }
 
 // Rebuild 全量重建：清空全部桶后按 all 重新挂载（服务启动时从 DB 载入
-// uuid→attributes）。个人库量级秒级；重建持写锁，期间查询方等待。
+// uuid→attributes）。重建持写锁，期间查询方等待。
+//   - 按 uuid 升序装载：桶型由字段首值决定，固定顺序让每次重建建出的
+//     桶型一致（字段类型混杂时不再随 map 迭代序漂移）
+//   - 数值桶先追加、最后各排一次序：O(n log n)，不做逐条插入挪位
+//
 // 内存实现无失败路径，error 保留给将来外部化实现。
 func (m *memIndexer) Rebuild(all map[string]map[string]any) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.buckets = map[string]bucket{}
 	m.attrs = map[string]map[string]any{}
-	for uuid, attrs := range all {
-		attrs = cloneAttrs(attrs)
+	uuids := make([]string, 0, len(all))
+	for uuid := range all {
+		uuids = append(uuids, uuid)
+	}
+	sort.Strings(uuids)
+	for _, uuid := range uuids {
+		attrs := cloneAttrs(all[uuid])
 		for f, v := range attrs {
-			m.mount(f, uuid, v)
+			m.mountWith(f, uuid, v, true)
 		}
 		if len(attrs) > 0 {
 			m.attrs[uuid] = attrs
+		}
+	}
+	for _, b := range m.buckets {
+		if nb, ok := b.(*numBucket); ok {
+			nb.sortEntries()
 		}
 	}
 	return nil
@@ -337,7 +384,10 @@ func cloneAttrValue(value any) any {
 
 // mount 将 uuid 的单字段值挂入桶；桶不存在则按首个值的类型建桶
 // （数值→num / 数组→multi / 其余标量→enum）。不可索引值不建桶。
-func (m *memIndexer) mount(field, uuid string, v any) {
+func (m *memIndexer) mount(field, uuid string, v any) { m.mountWith(field, uuid, v, false) }
+
+// mountWith bulk=true 仅供 Rebuild：数值桶只追加不排序，由 Rebuild 收尾统一排序。
+func (m *memIndexer) mountWith(field, uuid string, v any, bulk bool) {
 	if !indexable(v) {
 		return
 	}
@@ -348,6 +398,10 @@ func (m *memIndexer) mount(field, uuid string, v any) {
 			return
 		}
 		m.buckets[field] = b
+	}
+	if nb, ok := b.(*numBucket); ok && bulk {
+		nb.appendUnsorted(uuid, v)
+		return
 	}
 	b.add(uuid, v)
 }
@@ -377,9 +431,14 @@ func indexable(v any) bool {
 	}
 }
 
+// isScalar 可挂桶的标量；NaN 不算（见 toFloat）。
 func isScalar(v any) bool {
-	switch v.(type) {
-	case float64, float32, int, int64, string, bool:
+	switch x := v.(type) {
+	case float64:
+		return !math.IsNaN(x)
+	case float32:
+		return !math.IsNaN(float64(x))
+	case int, int64, string, bool:
 		return true
 	}
 	return false

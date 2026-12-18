@@ -32,7 +32,9 @@ func (descriptor) Family() string { return "text" }
 // longest-line/minified/timestamp-line-ratio/bracket-balance。
 // 存量 cod-text-ver<4 由回填重算。
 // v5 新增四个内容定位字段及列表截断、部分读取标记。
-func (descriptor) FamilyVersion() int { return 5 }
+// v6 sentences 口径：标题 / 列表项 / 表格行的行尾与段落结尾也是句界
+// （此前 markdown 结构行不带句末标点，整篇只算一两句，avg-sent-len 虚高）。
+func (descriptor) FamilyVersion() int { return 6 }
 
 func (descriptor) SPNamespaces() []string { return nil }
 func (descriptor) Supports(_ string, _ []byte, b describer.Basic) bool {

@@ -237,8 +237,9 @@ func TestFingerprint(t *testing.T) {
 	d := descriptor{}
 	attrs, _ := d.Analyze(zeroInput(), []byte(src))
 
-	if attrs["cod-text-sentences"].(int) != 3 {
-		t.Fatalf("sentences = %v, want 3", attrs["cod-text-sentences"])
+	// 3 句由句末字符结束；末段两行"复读行"无句末标点，段落结尾补算 1 句
+	if attrs["cod-text-sentences"].(int) != 4 {
+		t.Fatalf("sentences = %v, want 4", attrs["cod-text-sentences"])
 	}
 	if attrs["cod-text-dialog-ratio"].(float64) != 0.14 {
 		t.Fatalf("dialog-ratio = %v, want 0.14", attrs["cod-text-dialog-ratio"])
@@ -260,6 +261,47 @@ func TestFingerprint(t *testing.T) {
 	}
 	if attrs["cod-text-digit-ratio"].(float64) != 0 {
 		t.Fatalf("digit-ratio = %v", attrs["cod-text-digit-ratio"])
+	}
+}
+
+func TestSentencesBlockBoundaries(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		// 标题 1 + 正文 2 + 列表项 2 + 表格行 2（分隔行不计）
+		{"markdown blocks", "# 标题\n\n正文一句。正文两句！\n\n- 列表项一\n- 列表项二\n\n| 角色 | 阵营 |\n|---|---|\n| 女巫 | 好人 |\n", 7},
+		// 硬折行的散文：段内换行不是句界
+		{"hard-wrapped prose", "This sentence is wrapped\nacross two lines. And a second\none follows here.\n", 2},
+		// 句末字符后的收尾引号不再补算一句
+		{"closing quote after end", "“这些是存档吗？”\n\n“是的。”\n", 2},
+		// 无句末标点的段落按段落结尾计
+		{"paragraph without punctuation", "第一段没有标点\n仍然是第一段\n\n第二段\n", 2},
+		// 段落后紧跟列表：段落在列表前结束
+		{"paragraph then list", "包括以下几项\n- 甲\n- 乙\n", 3},
+		// CRLF 行尾不影响判定
+		{"crlf", "# 标题\r\n\r\n正文\r\n", 2},
+		{"only punctuation", "...\n", 1},
+	}
+	d := descriptor{}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			attrs, _ := d.Analyze(zeroInput(), []byte(c.src))
+			if got := attrs["cod-text-sentences"].(int); got != c.want {
+				t.Fatalf("sentences = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+func TestSentencesNoTextNoKey(t *testing.T) {
+	attrs, _ := descriptor{}.Analyze(zeroInput(), []byte("|---|---|\n\n---\n"))
+	if attrs["cod-text-sentences"].(int) != 0 {
+		t.Fatalf("sentences = %v, want 0", attrs["cod-text-sentences"])
+	}
+	if _, ok := attrs["cod-text-avg-sent-len"]; ok {
+		t.Fatal("avg-sent-len must be absent when sentences=0")
 	}
 }
 
