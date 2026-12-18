@@ -69,6 +69,7 @@ func visualFacts(a map[string]any, img image.Image, format string, full []byte) 
 	if bg, ok := bgColor(p); ok {
 		a["cod-image-bg-color"] = bg
 	}
+	colorFieldFacts(a, p) // 空间颜色描述（colorfield.go）
 	lum := p.lightness()
 	fine := detailFacts(a, lum, p.w, p.h)
 	if fine != nil {
@@ -281,10 +282,11 @@ func colorName(c [3]float64, alpha float64) string {
 	}
 }
 
-// bgColor 底色：外圈（各边 4%）像素色名的众数，占比 ≥60% 才认定。
+// bgColor 底色：外圈像素色名的众数，占比 ≥60% 才认定。
+// 外圈厚度统一取短边的 4%：按各边比例取时，竖长图的上下边带会厚到伸进画面内容（长漫画因此不产出底色）。
 func bgColor(p *plane) (string, bool) {
-	rw := maxInt(1, int(math.Round(float64(p.w)*bgRingFrac)))
-	rh := maxInt(1, int(math.Round(float64(p.h)*bgRingFrac)))
+	rw := maxInt(1, int(math.Round(float64(minInt(p.w, p.h))*bgRingFrac)))
+	rh := rw
 	counts := make(map[string]int, len(colorNames))
 	n := 0
 	for y := 0; y < p.h; y++ {

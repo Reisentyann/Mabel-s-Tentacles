@@ -146,6 +146,8 @@ var registry = map[string]FieldBench{
 	"cod-image-detail-mid":      {Desc: "中尺度细节能量（金字塔第 2 层 ×100）", Bench: "与 fine/coarse 对比看纹理尺度"},
 	"cod-image-detail-coarse":   {Desc: "粗尺度细节能量（金字塔第 3 层 ×100）", Bench: "fine 低且 coarse 高=平滑大色块"},
 	"cod-image-text-ratio":      {Desc: "像文字的分块占比 0-1（实验）", Bench: "字很多>0.3；照片≈0；线稿/表格也偏高"},
+	"cod-image-color-zones":     {Desc: "颜色/位置/边条/明暗 token：red、red-vivid、red@tl|tr|bl|br|c、black@edge-top|bottom|left|right、luma:center-bright|center-dark|top-dark|bottom-dark", Bench: "in 任一命中；右上鲜红=red@tr+red-vivid；位置/颜色不确定时并上相邻分区与邻近色"},
+	"cod-image-color-field":     {Desc: "空间颜色描述符（base64，精排用）", Bench: "不作检索条件"},
 
 	// —— cod-code（源码扩展名追加）——
 	"cod-code-lang":           {Desc: "编程语言（按扩展名）", Bench: "eq python/go/shell/javascript… 圈语言"},

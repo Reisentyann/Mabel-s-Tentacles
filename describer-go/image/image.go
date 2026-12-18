@@ -40,6 +40,8 @@ func (descriptor) Family() string { return "image" }
 // v5 增补视觉字段（visual.go，设计见 docs/图片检索设计.md）：elongation（尺寸类，
 // 超限图也产出）、bg-color、detail-fine/-mid/-coarse、text-ratio（实验）。
 // 新字段走独立分析图（线性光面积超采样 + OKLab + EXIF 方向校正），旧字段口径不变。
+// v5 同批增补空间颜色描述（colorfield.go）：color-field（分色余弦场描述符）、
+// color-zones（颜色 / 区域 / 边条 / 明暗粗召回 token）；bg-color 外圈改按短边取。
 func (descriptor) FamilyVersion() int { return 5 }
 func (descriptor) SPNamespaces() []string {
 	return []string{"sp-cod-exif-", "sp-cod-png-"}

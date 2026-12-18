@@ -182,7 +182,7 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
 | basic | 4 | 所有文件 | mime、mime-match、textish、executable、entropy、name-pattern、mtime |
 | text | 6 | 文本文件 | 62 个 extractor 字段 + partial（被 5MB 截断时为 true） |
 | code | 3 | 文本且是 23 种源码扩展名之一 | lang、imports、func-count、comment-ratio、license 等；Go 文件另有 env-vars、declared-symbols |
-| image | 4 | mime 以 `image/` 开头 | 30 个固定字段 + EXIF / PNG 文本块（`sp-cod-exif-*` / `sp-cod-png-*`）；超过 3200 万像素只给尺寸类字段 |
+| image | 5 | mime 以 `image/` 开头 | 30 个固定字段 + v5 视觉字段 8 个（elongation、bg-color、detail-fine/-mid/-coarse、text-ratio、color-field、color-zones）+ EXIF / PNG 文本块（`sp-cod-exif-*` / `sp-cod-png-*`）；超过 3200 万像素只给尺寸类字段（含 elongation） |
 
 ---
 
@@ -260,3 +260,22 @@ LLMStore.Commit ──► 合进旧 attributes，盖 llm-source / llm-at ──�
    （以前是靠各插件看到零值路由事实后自己跳过，新插件不看路由事实就会误跑）。
    `MergeResults` 不动旧键，所以**不会破坏已有数据**，只是这次没更新；下次 IsStale 判陈旧时会重试。
 2. **注册表无锁。** `Register` 只能在 `init()` 里调用，已写进注释。
+
+### 9.4 测试发现、尚未修复（2026-12-10）
+
+补充测试时发现，均在 image 家族。对应测试已写好，**修复前会失败**：
+`image/exif_cov_test.go`、`image/png_cov_test.go`。
+修复会改变输出，需要 image `FamilyVersion` +1（触发存量图片重分析）。v5 已被 2026-12-18 的视觉字段占用，这批修复应为 5→6；若在 v5 推送部署前一起修，可并入 v5 省一次全库重分析。
+
+| # | 严重度 | 位置 | 问题 | 证据（测试） | 建议改法 |
+|---|---|---|---|---|---|
+| 1 | 中 | `image/exif.go:26-36` | 拍摄时间口径不一致：有 `DateTimeOriginal` 时 `time.Parse` 按 UTC；回退到 goexif `x.DateTime()` 时按**本机时区**。同一张只有 `DateTime` 的图，在不同时区的机器上 `cod-image-taken-at` 不同，违背确定性 | `TestExifExtractFallbackDateTimeSameZoneAsPrimary`：UTC+8 机器上差 28800 秒 | 回退路径也直接读 `DateTime` 标签，用同一个 `time.Parse` |
+| 2 | 中 | `image/png.go:47-48` | iTXt 的语言标签、翻译关键字为空时（这是常见写法）整块被丢弃：`splitNull` 把 `\0` 在第 0 位视为失败 | `TestPNGTextChunksAllKinds`：标准 iTXt `prompt=一只猫` 未产出 | iTXt 后两段允许空字段，只要求关键字非空 |
+| 3 | 低 | `image/png.go:34` 等 | 关键字规范化后为空（如全中文“参数”）时键变成 `png-`，`putSP` 只拦 `key==""`，所有此类关键字抢同一个键 | `TestPNGTextChunksEdgeCases/empty_keyword_or_value_skipped`：产出 `png-: v` | 拼前缀前判断 `sanitizeKey` 结果为空就跳过 |
+| 4 | 低 | `image/exif.go:58-61` | 长尾里混入 TIFF 内部偏移 `exif-exififdpointer`（如 `86`），无意义 | `TestExifExtractPrimary` 日志 | 把 `ExifIFDPointer`（及 GPS / Interop 指针）加入 skip |
+
+已知限制（记录，暂不算 bug）：
+
+- 压缩的 iTXt（压缩标志=1）不解析，测试按“跳过”断言。
+- tEXt / zTXt 按规范当 latin-1 解码。实际有工具往 tEXt 写 UTF-8，这类中文会变乱码（**未实测**，按代码推断）。
+- `code` 家族 `funcCount`（覆盖率 36.4%）尚未补测试。
