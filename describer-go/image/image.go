@@ -37,7 +37,10 @@ func (descriptor) Family() string { return "image" }
 // alpha-ratio/skin-tone-ratio/entropy。
 // v4 megapixels 不再四舍五入到 1 位小数，改为精确值 宽×高/1e6
 // （旧口径下 ≤223×223 的图标都是 0，无法按"图标<0.3"区分大小）。
-func (descriptor) FamilyVersion() int { return 4 }
+// v5 增补视觉字段（visual.go，设计见 docs/图片检索设计.md）：elongation（尺寸类，
+// 超限图也产出）、bg-color、detail-fine/-mid/-coarse、text-ratio（实验）。
+// 新字段走独立分析图（线性光面积超采样 + OKLab + EXIF 方向校正），旧字段口径不变。
+func (descriptor) FamilyVersion() int { return 5 }
 func (descriptor) SPNamespaces() []string {
 	return []string{"sp-cod-exif-", "sp-cod-png-"}
 }
@@ -68,6 +71,14 @@ func sizeFacts(a map[string]any, w, h int) {
 	}
 	// 精确值：像素数是整数，/1e6 最多 6 位小数，不再取整（取 1 位时小图标全是 0）。
 	a["cod-image-megapixels"] = float64(int64(w)*int64(h)) / 1e6
+	// v5 长短边比 ≥1，与方向无关（长截图 / 长漫画 / 横幅检索）。aspect 是字符串，不能数值比较。
+	if w > 0 && h > 0 {
+		long, short := float64(w), float64(h)
+		if short > long {
+			long, short = short, long
+		}
+		a["cod-image-elongation"] = describer.Round2(long / short)
+	}
 }
 
 func (descriptor) Analyze(_ describer.Input, full []byte) (map[string]any, map[string]string) {
@@ -262,6 +273,9 @@ func (descriptor) Analyze(_ describer.Input, full []byte) (map[string]any, map[s
 			a["cod-image-symmetry"] = describer.Round2(float64(sym) / float64(pairs))
 		}
 	}
+
+	// v5 视觉字段：底色 / 多尺度细节 / 文字密度（visual.go）
+	visualFacts(a, img, format, full)
 
 	// EXIF（JPEG）/ PNG 文本块
 	if format == "jpeg" {

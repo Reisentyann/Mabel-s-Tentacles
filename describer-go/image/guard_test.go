@@ -45,7 +45,7 @@ func headerOnlyPNG(w, h uint32) []byte {
 
 var sizeKeys = []string{
 	"cod-image-width", "cod-image-height", "cod-image-aspect",
-	"cod-image-orientation", "cod-image-megapixels",
+	"cod-image-orientation", "cod-image-megapixels", "cod-image-elongation",
 }
 
 func TestOversizeImageSizeFactsOnly(t *testing.T) {

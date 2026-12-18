@@ -114,7 +114,7 @@ var registry = map[string]FieldBench{
 	"cod-image-height":          {Desc: "图片高（像素）", Bench: "同 width 分档"},
 	"cod-image-aspect":          {Desc: "约分宽高比", Bench: "eq '16:9'/'1:1' 等圈画幅"},
 	"cod-image-orientation":     {Desc: "朝向", Bench: "取值 portrait/landscape/square"},
-	"cod-image-megapixels":      {Desc: "百万像素（1 位小数）", Bench: "图标<0.3；常规照片0.3-2；高清>2；大图>12"},
+	"cod-image-megapixels":      {Desc: "百万像素（精确值 宽×高/1e6）", Bench: "图标<0.3；常规照片0.3-2；高清>2；大图>12"},
 	"cod-image-palette":         {Desc: "前 5 主色（降采样 k-means，hex+占比）", Bench: "in 匹配色板（数组桶任一命中）"},
 	"cod-image-dominant":        {Desc: "第一主色 hex", Bench: "eq 精确颜色值"},
 	"cod-image-family":          {Desc: "主色调色系（HSL 聚类）", Bench: "取值 red/orange/yellow/green/cyan/blue/purple/neutral/grayscale；eq 圈主色调"},
@@ -140,6 +140,12 @@ var registry = map[string]FieldBench{
 	"cod-image-symmetry":        {Desc: "水平镜像对称度 0-1", Bench: ">0.7 海报/封面对称构图"},
 	"cod-image-skin-tone-ratio": {Desc: "肤色规则像素占比", Bench: ">0.2 人像信号；>0.5 特写/半身"},
 	"cod-image-entropy":         {Desc: "luma 直方图熵 0-5", Bench: "纯色≈0；复杂画面≈4"},
+	"cod-image-elongation":      {Desc: "长边÷短边（≥1，与横竖无关）", Bench: "很长的图>3；长截图/长漫画>5；常规照片1-2"},
+	"cod-image-bg-color":        {Desc: "底色色名（外圈众数，占比≥60%才产）", Bench: "取值 white/black/gray/red/orange/yellow/green/cyan/blue/purple/pink/brown/transparent；eq white 白底"},
+	"cod-image-detail-fine":     {Desc: "细尺度细节能量（拉普拉斯金字塔第 1 层 ×100）", Bench: "高=细碎纹理/噪点/小字；阈值待标定"},
+	"cod-image-detail-mid":      {Desc: "中尺度细节能量（金字塔第 2 层 ×100）", Bench: "与 fine/coarse 对比看纹理尺度"},
+	"cod-image-detail-coarse":   {Desc: "粗尺度细节能量（金字塔第 3 层 ×100）", Bench: "fine 低且 coarse 高=平滑大色块"},
+	"cod-image-text-ratio":      {Desc: "像文字的分块占比 0-1（实验）", Bench: "字很多>0.3；照片≈0；线稿/表格也偏高"},
 
 	// —— cod-code（源码扩展名追加）——
 	"cod-code-lang":           {Desc: "编程语言（按扩展名）", Bench: "eq python/go/shell/javascript… 圈语言"},
